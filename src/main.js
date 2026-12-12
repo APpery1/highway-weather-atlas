@@ -6,6 +6,8 @@ import { createPipeline } from './graphics/postPipeline.js';
 import { createCityTextures,createRoadTextures } from './graphics/textures.js';
 import { createSkyWeather } from './world/skyWeather.js';
 import { createPelicanBike } from './entities/pelicanBike.js';
+import { createTrafficSystem,sweptOverlap } from './entities/traffic.js';
+import { createExplosionSystem,CRASH_TIME } from './entities/explosion.js';
 import { createViaductSystem } from './world/viaduct.js';
 import { createCityscapeSystem } from './world/cityscape.js';
 import { LANE_COUNT,laneOffset,sampleLane } from './world/trackMath.js';
@@ -32,6 +34,7 @@ function boot(){
   const textures=createRoadTextures(renderer),viaduct=createViaductSystem(scene,fx,u,textures);
   const cityTextures=createCityTextures(renderer),cityscape=createCityscapeSystem(scene,fx,u,cityTextures);
   const bike=createPelicanBike(scene,fx,u);
+  const traffic=createTrafficSystem(scene,fx,u),explosion=createExplosionSystem(scene,fx,u);
   const shots=[
     {eye:[.95,2.05,5.15],focus:[-.08,1.32,-8.5],fov:48,label:'追尾纵深'},
     {eye:[3.95,1.48,2.35],focus:[-.15,1.08,-.55],fov:41,label:'电影侧后方'},
@@ -41,6 +44,10 @@ function boot(){
   let painterly=true,preset=0,speed=90,paused=false,time=0,yaw=0,pitch=0,fps=0;
   let distanceS=0,lane=1,targetLane=1,laneVelocity=0,lean=0,steer=0,braking=false,shotSide=1;
   let previousS=distanceS,previousLane=lane,previousLean=lean,previousSteer=steer;
+  let gameMode='casual',crashing=false,crashElapsed=0,invulnerability=0,culprit=0;
+  let collisionCount=0,nearMissCount=0,combo=0,bestCombo=0,comboUntil=0;
+  let eventText='',eventUntil=0,flashLevel=0;
+  const eventBar=$('eventBar'),flash=$('impactFlash');
   let last=0,accumulator=0,frameId=0,hudTime=-1,dirty=true,ticked=false;
   const stepSize=1/60,maxLean=T.MathUtils.degToRad(22),keys=new Set();
   const track=sampleLane(distanceS,lane),view=sampleLane(distanceS,lane);
@@ -55,7 +62,23 @@ function boot(){
   });
   function setWeather(key,instant=false){machine.setWeather(key,instant);dirty=true;}
   function setPainterly(enabled){painterly=!!enabled;pipeline.setPainterly(painterly);dirty=true;}
-  function setSpeed(kmh){if(Number.isFinite(kmh))speed=clamp(kmh,0,220);dirty=true;}
+  function setSpeed(kmh){if(!crashing&&Number.isFinite(kmh))speed=clamp(kmh,0,220);dirty=true;}
+  function notify(message,duration=1.55){
+    eventText=message;eventUntil=time+duration;dirty=true;
+  }
+  function setMode(mode){
+    if(mode===gameMode)return;
+    traffic.reset(mode,distanceS);gameMode=mode;
+    combo=comboUntil=0;
+    notify(mode==='casual'?'休闲模式 · 自由巡航':'挑战模式 · 高速穿插');
+  }
+  function toggleMode(){setMode(gameMode==='casual'?'challenge':'casual');}
+  function resetRun(){
+    keys.clear();braking=crashing=false;explosion.reset();
+    crashElapsed=invulnerability=culprit=collisionCount=nearMissCount=combo=bestCombo=comboUntil=0;
+    distanceS=laneVelocity=lean=steer=accumulator=0;lane=targetLane=shotSide=1;speed=90;
+    traffic.reset(gameMode,distanceS);resetInterpolation();syncTrack();notify('重新出发');
+  }
   function syncTrack(){
     const {pos,tangent,right}=sampleLane(distanceS,lane,0,track);
     pos.sub(origin);
@@ -64,6 +87,7 @@ function boot(){
       // The viaduct owns the shared absolute origin; shift it exactly once, before particle phases.
       viaduct.recenter(delta.x,delta.y,delta.z);
       cityscape.recenter(delta);sky.recenter(delta);bike.recenter(delta);
+      traffic.recenter(delta);explosion.recenter(delta);
       pos.sub(delta);view.pos.sub(delta);camera.position.sub(delta);focus.sub(delta);
     }
     sky.follow(pos,tangent,right);
@@ -73,10 +97,11 @@ function boot(){
   }
   function teleport(metres){
     if(!Number.isFinite(metres))throw new RangeError('Invalid distance');
-    distanceS=metres;resetInterpolation();syncTrack();dirty=true;draw();
+    distanceS=metres;traffic.reset(gameMode,distanceS);resetInterpolation();syncTrack();dirty=true;draw();
   }
   function setLane(index,instant=true){
     if(!Number.isFinite(index))throw new RangeError('Invalid lane');
+    if(crashing)return;
     targetLane=clamp(Math.round(index),0,LANE_COUNT-1);dirty=true;
     if(instant){
       lane=targetLane;laneVelocity=lean=steer=0;shotSide=lane<1.5?1:-1;
@@ -93,6 +118,7 @@ function boot(){
     camera.position.copy(pos).addScaledVector(right,lateral).addScaledVector(up,eye[1]).addScaledVector(tangent,-back);
     focus.copy(pos).addScaledVector(right,aim[0]*side).addScaledVector(up,aim[1]).addScaledVector(tangent,-aim[2]);
     camera.up.copy(up);camera.lookAt(focus);
+    camera.position.add(explosion.getCameraShake());
     camera.rotateY(yaw);camera.rotateX(-pitch);camera.rotateZ(roll*(preset===0?.14:.06));
     camera.fov=shot.fov+(preset===0?10*speed/220:0);camera.updateProjectionMatrix();
   }
@@ -109,6 +135,15 @@ function boot(){
     $('progress').style.transform=`scaleX(${s.transitionProgress})`;
     $('progressValue').textContent=s.transitioning?`${Math.round(s.transitionProgress*100)}%`:'稳定';
     $('paint').setAttribute('aria-pressed',String(painterly));
+    $('mode').setAttribute('aria-pressed',String(gameMode==='challenge'));
+    $('speed').disabled=crashing;
+    $('nearMiss').textContent=nearMissCount;$('combo').textContent=`×${combo}`;
+    $('combo').classList.toggle('on',combo>0);
+    eventBar.hidden=!crashing&&time>=eventUntil;
+    eventBar.classList.toggle('crash',crashing);
+    eventBar.classList.toggle('challenge',gameMode==='challenge');
+    if(!eventBar.hidden)eventBar.textContent=crashing?
+      `碰撞 · ${(CRASH_TIME-crashElapsed).toFixed(1)} s 后恢复`:eventText;
     $('speedValue').textContent=String(Math.round(speed)).padStart(3,'0');$('speed').value=Math.round(speed);
     $('speedValue').classList.toggle('fast',speed>160);
     $('distance').textContent=(distanceS/1000).toFixed(2);
@@ -119,11 +154,10 @@ function boot(){
       laneLights[i].classList.toggle('current',i===current);
       laneLights[i].classList.toggle('target',i===targetLane);
     }
-    $('fps').textContent=Math.round(fps);$('simStatus').textContent=paused?'暂停':'巡航';
+    $('fps').textContent=Math.round(fps);$('simStatus').textContent=paused?'暂停':crashing?'恢复中':invulnerability>0?'保护中':'巡航';
     $('shotNumber').textContent=`0${preset+1}`;$('cameraLabel').textContent=shots[preset].label;
   }
-  function tick(){
-    resetInterpolation();
+  function drive(){
     const throttle=keys.has('KeyW')||keys.has('ArrowUp'),brake=keys.has('KeyS')||keys.has('ArrowDown');
     braking=brake;
     speed=clamp(speed+stepSize*(brake?-42:throttle?28:0),0,220);
@@ -137,8 +171,54 @@ function boot(){
     lean+=(desired-lean)*.22;
     const desiredSteer=clamp(-laneVelocity*.055,-.22,.22);
     steer+=(desiredSteer-steer)*.28;
+  }
+  function checkEncounters(){
+    const cars=traffic.slots;
+    // Resolve impacts first, so a simultaneous adjacent pass cannot award a combo.
+    if(invulnerability<=0){
+      for(let i=0;i<cars.length;i++){
+        const v=cars[i];if(!v.active)continue;
+        if(!sweptOverlap(v.prevS-previousS,v.s-distanceS,v.prevLane-previousLane,v.lane-lane,
+          1.15+v.spec.length*.5,.26+.33))continue;
+        culprit=v.serial;crashing=true;crashElapsed=0;collisionCount++;
+        keys.clear();braking=false;speed=laneVelocity=lean=steer=combo=comboUntil=0;
+        resetInterpolation();
+        explosion.trigger(track.pos,track.right,track.up,track.tangent);
+        dirty=true;return;
+      }
+    }
+    for(let i=0;i<cars.length;i++){
+      const v=cars[i];if(!v.active)continue;
+      const before=v.prevS-previousS,now=v.s-distanceS;
+      if(now>6)v.passed=false;
+      if(speed<=100||v.passed||before<0||now>=before||now>=3.4)continue;
+      const separation=Math.abs(lane-v.lane);
+      if(separation<.60||separation>1.38)continue;
+      v.passed=true;nearMissCount++;combo++;comboUntil=time+4.2;
+      bestCombo=Math.max(bestCombo,combo);
+      notify(`擦肩超车 ×${combo} · 差速 +${Math.round(speed-v.v*3.6)} KM/H`,1.28);
+    }
+  }
+  function recover(){
+    crashing=false;crashElapsed=0;invulnerability=2.5;
+    lane=targetLane=Math.round(lane);laneVelocity=lean=steer=0;shotSide=lane<1.5?1:-1;
+    traffic.clearRecovery(distanceS,lane,culprit);
+    resetInterpolation();syncTrack();notify('恢复驾驶 · 保护 2.5 s');
+  }
+  function tick(){
+    resetInterpolation();time+=stepSize;
+    if(combo&&time+1e-9>=comboUntil){combo=0;dirty=true;}
+    if(!crashing)drive();
     syncTrack();
-    time+=stepSize;machine.update(stepSize);sky.step(stepSize,s,speed);
+    traffic.step(stepSize,distanceS,lane,speed);
+    if(crashing){
+      crashElapsed+=stepSize;explosion.update(stepSize);
+      if(crashElapsed+1e-9>=CRASH_TIME)recover();
+    }else{
+      checkEncounters();
+      if(invulnerability>0)invulnerability=invulnerability<=stepSize+1e-9?0:invulnerability-stepSize;
+    }
+    machine.update(stepSize);sky.step(stepSize,s,speed);
     bike.update(stepSize,time,speed,laneVelocity,braking,s);
     ticked=true;
   }
@@ -153,6 +233,11 @@ function boot(){
     pos.sub(origin);u.uDeckY.value=pos.y;
     viaduct.update(metres);cityscape.update(metres,pos);
     bike.setPose(pos,tangent,right,up,roll,steerNow);cameraPose(laneNow,roll);
+    traffic.present(alpha,s);
+    const visible=!crashing&&(invulnerability<=0||Math.floor((2.5-invulnerability)*20+1e-7)%2===0);
+    bike.root.visible=bike.fxBody.visible=bike.fxGround.visible=bike.fxHead.visible=visible;
+    const light=explosion.getFlashAmount();
+    if(flashLevel!==light){flashLevel=light;flash.style.opacity=String(light);}
     syncWeather(u,s,time,speed);
     if(!ticked)bike.update(0,time,speed,laneVelocity,braking,s);
     ticked=false;
@@ -179,16 +264,19 @@ function boot(){
     frameId=requestAnimationFrame(frame);
   }
   on($('paint'),'click',()=>setPainterly(!painterly));on($('view'),'click',()=>setCamera((preset+1)%3));
+  on($('mode'),'click',toggleMode);on($('restart'),'click',resetRun);
   on($('bolt'),'click',()=>trigger());on($('speed'),'input',e=>setSpeed(e.target.valueAsNumber));
   on(window,'keydown',e=>{
     if(e.ctrlKey||e.metaKey||e.altKey)return;
-    if(e.code==='KeyW'||e.code==='KeyS'||e.code==='ArrowUp'||e.code==='ArrowDown')keys.add(e.code);
+    if(!crashing&&(e.code==='KeyW'||e.code==='KeyS'||e.code==='ArrowUp'||e.code==='ArrowDown'))keys.add(e.code);
     if(e.code==='Space'||e.code.startsWith('Arrow'))e.preventDefault();
     if(e.repeat)return;
     if(e.code==='KeyA'||e.code==='ArrowLeft')setLane(targetLane-1,false);
     else if(e.code==='KeyD'||e.code==='ArrowRight')setLane(targetLane+1,false);
     else if(/^Digit[1-6]$/.test(e.code))setWeather(weatherKeys[+e.code.slice(-1)-1]);
     else if(e.code==='KeyP')setPainterly(!painterly);
+    else if(e.code==='KeyM')toggleMode();
+    else if(e.code==='KeyR')resetRun();
     else if(e.code==='KeyV')setCamera((preset+1)%3);
     else if(e.code==='KeyL')trigger();
     else if(e.code==='Space')pause(!paused);
@@ -210,6 +298,9 @@ function boot(){
     return {weatherKey:s.weatherKey,weatherLabel:s.label,transitioning:s.transitioning,transitionProgress:s.transitionProgress,
       painterlyEnabled:painterly,cameraPreset:preset,speedKmh:speed,fps,drawCalls:renderer.info.render.calls,
       distanceS,lane,targetLane,sectionTheme:track.zone,activeViaductChunks:activeChunks,recenterCount,seamMaxError,
+      gameMode,activeTraffic:traffic.active,trafficMax:traffic.max,trafficAvoidances:traffic.avoidances,
+      crashing,crashElapsed,invulnerability,collisionCount,nearMissCount,combo,bestCombo,
+      trafficSnapshot:traffic.snapshot(distanceS),
       activeCityChunks:cityscape.getMetrics().activeChunks,tuck,sparkMode,headlightMode,wheelSpinRad,
       gpuGeometries:renderer.info.memory.geometries,gpuTextures:renderer.info.memory.textures,
       triangles:renderer.info.render.triangles,mrtActive:pipeline.mrtActive,rt0Type:pipeline.rt0Type,webglErrors,consoleErrors,pageErrors};
@@ -231,6 +322,9 @@ function boot(){
   if(debug)window.__HIGHWAY_DEBUG__=Object.freeze({
     setWeather,setTransitionSnapshot(from,to,progress){machine.setTransitionSnapshot(from,to,progress);dirty=true;},
     setPainterly,setCameraPreset:setCamera,setSimulatedSpeed:setSpeed,triggerLightning:trigger,pause,teleport,setLane,
+    setMode,resetRun,spawnTrafficTest(laneIndex,relMeters,speedKmh,archetypeIndex=0){
+      dirty=true;return traffic.spawnTrafficTest(distanceS,laneIndex,relMeters,speedKmh,archetypeIndex);
+    },
     step(dtSeconds,count=1){
       if(!Number.isFinite(dtSeconds*count)||!Number.isFinite(dtSeconds)||dtSeconds<0||!Number.isSafeInteger(count)||count<0)throw new RangeError('Invalid step');
       advance(dtSeconds*count);dirty=true;draw();
@@ -239,7 +333,7 @@ function boot(){
   syncTrack();resize();draw();frameId=requestAnimationFrame(frame);
   function dispose(){
     cancelAnimationFrame(frameId);abort.abort();
-    bike.dispose();cityscape.dispose();cityTextures.dispose();viaduct.dispose();textures.dispose();
+    explosion.dispose();traffic.dispose();bike.dispose();cityscape.dispose();cityTextures.dispose();viaduct.dispose();textures.dispose();
     sky.dispose();pipeline.dispose();renderer.dispose();
     if(debug){delete window.__HIGHWAY_DEBUG__;console.error=originalError;}
   }

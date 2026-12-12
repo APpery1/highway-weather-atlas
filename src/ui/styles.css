@@ -28,6 +28,13 @@ h1 span{font-size:12px;font-weight:500;border-left:1px solid #d9e9d488;padding-l
 .route{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 6px;font:10px Consolas,monospace;color:var(--mint)}
 #section{font:11px "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;color:#f1c88a}
 #distance{font-size:13px;color:#fffdf2}
+.score{display:flex;align-items:baseline;gap:5px;margin-top:8px;padding-top:6px;border-top:1px solid var(--line);color:#c1d4ca;font-size:11px}
+.score span{margin-left:auto}.score b{font:700 15px Consolas,monospace;color:var(--mint)}
+#combo.on{color:#ffd18b;text-shadow:0 0 8px #fabb6859}
+#impactFlash{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse,#fff7df,#ffd395 75%);opacity:0}
+#eventBar{position:fixed;top:9%;left:50%;transform:translateX(-50%);padding:8px 17px;pointer-events:none;white-space:nowrap;letter-spacing:.045em;font-size:14px;font-weight:700;color:var(--mint);background:#102723d9;border:1px solid #bfe4ce42;border-left:3px solid currentColor;box-shadow:0 3px 15px #0e22282b;animation:arrive .18s ease-out}
+#eventBar.challenge{color:#ffd490}#eventBar.crash{color:#ffb798}
+@keyframes arrive{from{opacity:0;transform:translate(-50%,-6px)}}
 .weather-board{right:24px;top:24px;width:252px;padding:13px 15px 12px;background:#172722f2;border:1px solid #c6e0d04d;border-top:2px solid #b0dec2;border-radius:3px;box-shadow:0 8px 30px #071c222d}
 .board-title,.tools,.weather-readout,.caption,.shot{display:flex;align-items:center}
 .board-title{gap:9px}.board-title span{font-weight:700;font-size:16px}.board-title small,.board-title b{font-size:10px;color:#b5c4bc}.board-title b{margin-left:auto;color:var(--mint)}
@@ -40,12 +47,21 @@ h1 span{font-size:12px;font-weight:500;border-left:1px solid #d9e9d488;padding-l
 .weather-readout{justify-content:space-between;color:#d4dfd7;font-size:11px}.weather-readout b{font-size:10px;color:#b5c4bc}
 .track{height:2px;background:var(--line);margin:6px 0 10px}.track i{display:block;background:#dba66b;height:100%;transform-origin:left center}
 .tools{gap:5px}.tools button{flex:1;min-height:27px;font-size:11px}.tools button[aria-pressed=true]{color:var(--mint);border-color:#abd4b784}
+.run-tools{margin-top:6px}
+#mode{display:flex;flex:2.2;align-items:center;gap:3px;padding:3px;color:#bdccc5}
+#mode span{flex:1;padding:2px 0;border-radius:1px}
+#mode kbd{margin:0 4px}
+#mode[aria-pressed=false] span:first-child,#mode[aria-pressed=true] span:nth-child(2){background:var(--mint);color:var(--ink);font-weight:700}
+#mode[aria-pressed=true]{border-color:#d7ac7299}
+#mode[aria-pressed=true] span:nth-child(2){background:#f1c88a}
 kbd{font-size:10px;opacity:.62;margin-left:3px}
 footer{bottom:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:24px 26px 16px;background:linear-gradient(transparent,#101e20b8);pointer-events:none;text-shadow:0 1px 3px #172825}
 .caption{gap:9px}.caption i{width:24px;height:2px;background:#d7ac72}.caption span,.shot{font-size:11px}.caption strong{font-size:14px}.shot{gap:7px}.shot span{padding-right:6px;border-right:1px solid #cfdbd37d}
 .controls{font-size:11px;line-height:1.7;text-align:center;color:#e1e9df;word-spacing:2px}
 .controls kbd{margin:0;color:#f5ce93;font-size:11px;font-weight:700;opacity:1}
 #fault{position:fixed;left:50%;top:52%;transform:translate(-50%,-50%);background:var(--ink);border:1px solid #e6b878;padding:18px;max-width:90vw}
-@media(max-width:780px){footer{flex-wrap:wrap;row-gap:5px}.controls{order:1;width:100%;word-spacing:0}}
+@media(max-width:970px){footer{flex-wrap:wrap;row-gap:5px}.controls{order:1;width:100%;word-spacing:0}}
 @media(max-width:650px){.identity{top:14px;left:14px}.station{font-size:9px;gap:5px}.station i{width:14px}h1{display:block;font-size:24px}h1 span{display:block;border:0;padding:1px 0;font-size:10px}.instruments{width:112px;padding:6px 9px}.route{flex-direction:column}.speed output{font-size:24px}.weather-board{top:14px;right:12px;width:185px;padding:8px}.board-title{gap:4px}.board-title span{font-size:14px}.board-title small{font-size:8px}.presets{gap:3px;margin:8px 0}.presets button{min-height:27px;padding:0;gap:4px}.tools button{padding:1px}.weather-readout{font-size:10px}footer{padding:20px 13px 12px}.controls,.controls kbd{font-size:10px}}
 @media(max-width:355px){.board-title small,.station span,.caption i{display:none}.weather-board{width:166px}.identity{left:8px}.station{font-size:8px}}
+@media(max-width:840px){#eventBar{top:6px;font-size:12px;padding:5px 10px}.identity,.weather-board{top:41px}.score{gap:2px;font-size:10px}.score b{font-size:12px}}
+@media(max-height:480px){.station,h1,.board-title,.weather-readout,.track,.caption,.shot{display:none}.presets{margin:0 0 6px}.instruments{margin-top:4px}footer{padding-bottom:6px}}

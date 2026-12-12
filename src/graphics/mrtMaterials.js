@@ -86,13 +86,13 @@ float tileHash(vec2 p){
   q+=dot(q,q.yzx+19.71); return fract(q.x*q.y+q.z);
 }`;
 
-export function createCelMRTMaterial(u, { color='#237c68', id=.2, protect=true,
+export function createCelMRTMaterial(u, { color='#237c68', id=.2, protect=true, speedProtect=protect,
   emission='#000000', strength=0, lamp=false, finish=0, localFinish=false,
   spec=0, specColor='#e6fff7', rimColor='#6f8b92', rimStrength=.62, pulse=.03,
   side=T.FrontSide }={}) {
   return raw(meshVertex, surface + `
 uniform vec3 uBase,uEmission,uSpecColor,uRimColor;
-uniform float uPart,uProtect,uGlow,uLamp,uLamps,uFinish,uLocalFinish,uSpec,uRimStrength,uPulse,uTime;
+uniform float uPart,uProtect,uSpeedProtect,uGlow,uLamp,uLamps,uFinish,uLocalFinish,uSpec,uRimStrength,uPulse,uTime;
 void main(){
   vec3 n=normalize(vNormal)*(gl_FrontFacing?1.:-1.);
   vec3 eye=normalize(cameraPosition-vWorld);
@@ -121,10 +121,10 @@ void main(){
   c+=uRimColor*pow(1.-clamp(dot(eye,n),0.,1.),3.)*uRimStrength;
   c+=uEmission*uGlow*mix(1.,uLamps,uLamp)*(1.-uPulse+uPulse*sin(uTime*2.));
   pc_fragColor=vec4(atmosphere(c,0.),1.);
-  gAux=vec4(uPart,0.,uProtect,uProtect);
+  gAux=vec4(uPart,0.,uProtect,uSpeedProtect);
 }`, { ...u, uBase:uniform(new T.Color(color)), uEmission:uniform(new T.Color(emission)),
     uSpecColor:uniform(new T.Color(specColor)), uRimColor:uniform(new T.Color(rimColor)),
-    uPart:uniform(id), uProtect:uniform(+protect), uGlow:uniform(strength),
+    uPart:uniform(id), uProtect:uniform(+protect), uSpeedProtect:uniform(+speedProtect), uGlow:uniform(strength),
     uLamp:uniform(+lamp), uFinish:uniform(finish), uLocalFinish:uniform(+localFinish),
     uSpec:uniform(spec), uRimStrength:uniform(rimStrength), uPulse:uniform(pulse) }, { side });
 }

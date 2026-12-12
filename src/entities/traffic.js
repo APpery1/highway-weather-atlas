@@ -1,0 +1,535 @@
+import * as T from 'three';
+import { createCelMRTMaterial,createGroundPoolFXMaterial } from '../graphics/mrtMaterials.js';
+import { LANE_COUNT,sampleLane } from '../world/trackMath.js';
+
+const paints=['#c27867','#658db8','#967fb2','#be9d63','#5da8a2','#ba6f79','#6f94ab','#89a874'];
+// Stations run from the nose (-Z) to the rear (+Z). Dimensions include bumpers and arches.
+const designs=[
+  {type:'sedan',length:4.50,width:1.84,height:1.42,r:.315,front:-1.39,rear:1.37},
+  {type:'suv',length:4.75,width:1.96,height:1.78,r:.375,front:-1.46,rear:1.45},
+  {type:'coupe',length:4.45,width:1.92,height:1.24,r:.32,front:-1.36,rear:1.39},
+  {type:'van',length:5.40,width:2.04,height:2.48,r:.38,front:-1.81,rear:1.61}
+];
+const NOTICE=.45,CHANGE=.65,LOOK=1.6,SPAN=56,ALL=(1<<LANE_COUNT)-1;
+const modes={
+  casual:{max:6,interval:1.4,jitter:1,slow:.4,medium:.8,ranges:[62,90,92,122,125,148]},
+  challenge:{max:9,interval:.75,jitter:.6,slow:.50,medium:.82,ranges:[42,76,80,116,135,165]}
+};
+
+// Intersect the two closed slab time intervals; testing the two axes independently
+// for *some* overlap during a tick would also hit cars that have already passed.
+export function sweptOverlap(s0,s1,x0,x1,halfS,halfX){
+  let enter=0,exit=1;
+  const ds=s1-s0,dx=x1-x0;
+  if(ds===0){
+    if(Math.abs(s0)>halfS)return false;
+  }else{
+    const a=(-halfS-s0)/ds,b=(halfS-s0)/ds;
+    enter=Math.max(enter,Math.min(a,b));exit=Math.min(exit,Math.max(a,b));
+  }
+  if(dx===0)return Math.abs(x0)<=halfX&&enter<=exit;
+  const a=(-halfX-x0)/dx,b=(halfX-x0)/dx;
+  return Math.max(enter,Math.min(a,b))<=Math.min(exit,Math.max(a,b));
+}
+
+// Bake each material's panels into one flat-shaded triangle stream, once per design.
+class Panels {
+  vertices=[];
+  quad(a,b,c,d){
+    this.vertices.push(...a,...b,...c,...a,...c,...d);
+  }
+  join(a,b){
+    for(let i=0;i<a.length;i++){
+      const j=(i+1)%a.length;
+      this.quad(a[i],a[j],b[j],b[i]);
+    }
+  }
+  loft(sections){
+    for(let i=1;i<sections.length;i++)this.join(sections[i-1],sections[i]);
+    const a=sections[0],b=sections.at(-1);
+    for(let i=2;i<a.length;i++)this.vertices.push(...a[0],...a[i],...a[i-1],...b[0],...b[i-1],...b[i]);
+  }
+  box(x,y,z,w,h,d,bevel=0,angle=0){
+    const c=Math.cos(angle),s=Math.sin(angle),b=Math.min(bevel,w*.49,h*.49);
+    const a=w/2,t=h/2;
+    const shape=b?[[-a+b,-t],[a-b,-t],[a,-t+b],[a,t-b],[a-b,t],[-a+b,t],[-a,t-b],[-a,-t+b]]
+      :[[-a,-t],[a,-t],[a,t],[-a,t]];
+    this.loft([-d/2,d/2].map(k=>shape.map(([i,j])=>[x+c*i-s*j,y+s*i+c*j,z+k])));
+  }
+  geometry(){
+    const g=new T.BufferGeometry();
+    g.setAttribute('position',new T.Float32BufferAttribute(this.vertices,3));
+    g.computeVertexNormals();g.computeBoundingSphere();return g;
+  }
+}
+
+function wheels(r){
+  const tire=new Panels(),hub=new Panels();
+  const ring=(x,radius)=>Array.from({length:24},(_,i)=>{
+    const a=i*Math.PI/12;return [x,Math.cos(a)*radius,Math.sin(a)*radius];
+  });
+  // Axle along X. Round the tire shoulder, recess the alloy dish and inset five split spokes.
+  const profile=[[-.112,.77],[-.095,.94],[-.068,1],[.068,1],[.095,.94],[.112,.78],[.11,.67],[.09,.61]];
+  for(let i=1;i<profile.length;i++){
+    const [x,a]=profile[i-1],[y,b]=profile[i];tire.join(ring(x,r*a),ring(y,r*b));
+  }
+  tire.loft([ring(-.11,r*.79),ring(.089,r*.66)]);
+  hub.join(ring(.09,r*.665),ring(.114,r*.655));
+  hub.join(ring(.114,r*.655),ring(.114,r*.565));
+  hub.loft([ring(.09,r*.19),ring(.122,r*.19)]);
+  for(let j=0;j<5;j++){
+    const a=j*Math.PI*.4;
+    for(const sign of [-1,1]){
+      const point=(k,t)=>[.112,Math.cos(t)*r*k,Math.sin(t)*r*k];
+      const b=a+sign*.17;
+      hub.quad(point(.15,a-.20),point(.6,b-.072),point(.6,b+.072),point(.15,a+.20));
+    }
+  }
+  return [tire.geometry(),hub.geometry()];
+}
+
+function buildDesign(spec){
+  const {type,width,height:H,length,r,front,rear}=spec,W=width/2,L=length/2;
+  const suv=type==='suv',gt=type==='coupe',van=type==='van';
+  const parts={};
+  for(const name of ['paint','glass','trim','alloy','head','fog','tail','stop','left','right'])parts[name]=new Panels();
+  const {paint,glass,trim,alloy,head,fog,tail,stop}=parts;
+  // Keel, flared shoulder and chamfered upper edge of each transverse section.
+  function shell(part,base,rows){
+    part.loft(rows.map(([z,w,y,b])=>[
+      [-w+b,base,z],[w-b,base,z],[w,base+b,z],[w,y-b,z],[w-b,y,z],[-w+b,y,z],[-w,y-b,z],[-w,base+b,z]
+    ]));
+  }
+  const belt=van?1.12:suv?1.06:gt?.77:.88;
+  const roof=van?2.04:suv?H-.105:H;
+  const side=W-.082;
+  if(van){
+    shell(paint,.30,[[-L+.04,.83,1.04,.10],[-L+.21,side,belt,.10],[-.87,side,belt,.08]]);
+    const cargo=parts.cargo=new Panels();
+    shell(cargo,.69,[[-.86,W-.09,H-.08,.10],[-.76,W-.025,H,.11],[L-.17,W-.025,H,.11],[L-.085,W-.09,H-.06,.09]]);
+    trim.box(0,.52,.7,1.78,.34,3.82,.08);
+    // Two inset roll-up panels, central seam, latch bars and recessed locks.
+    trim.box(0,1.56,L-.078,1.82,1.64,.033,.055);
+    for(const d of [-1,1]){
+      cargo.box(.447*d,1.56,L-.053,.864,1.57,.045,.03);
+      alloy.box(.29*d,1.56,L-.023,.043,1.42,.032);
+      trim.box(.29*d,1.12,L-.015,.16,.074,.03);
+      for(let j=0;j<6;j++)alloy.box(d*(W-.022),.92+j*.25,.92,.044,.045,3.26,.012);
+      for(const z of [-.7,2.47])alloy.box(d*(W-.026),1.57,z,.045,1.61,.078);
+      tail.box(d*.78,2.345,L-.047,.15,.069,.077,.02);
+      head.box(d*.78,2.35,-.824,.15,.078,.08,.02);
+    }
+  }else{
+    const nose=gt?.50:suv?.92:.65;
+    shell(paint,gt?.135:suv?.265:.205,[
+      [-L+.055,W-.19,nose,.088],[-L+.26,W-.075,nose+.065,.105],
+      [front,W-.035,belt-.05,.104],[-.71,W-.049,belt,.092],
+      [.59,W-.052,belt+.012,.097],[rear,W-.029,belt+.036,.10],
+      [L-.26,W-.061,belt+.015,.096],[L-.05,W-.132,belt-(gt?.045:.018),.067]
+    ]);
+  }
+  // Raked glazing with a narrower roof, independent A/C pillars and window dividers.
+  const [a,b,c,e]=van?[-2.56,-2.29,-1.04,-.94]:suv?[-1.34,-.71,1.77,2.20]:
+    gt?[-1.32,-.41,.48,1.86]:[-1.26,-.53,.80,1.67];
+  const low=belt-.034,high=roof-.069,top=side-(suv||van?.082:.167);
+  const corners=(y,w,z1,z2)=>[[-w,y,z1],[w,y,z1],[w,y,z2],[-w,y,z2]];
+  const lower=corners(low,side,a,e),upper=corners(high,top,b,c);
+  glass.join(upper,lower);
+  shell(paint,high-.012,[[b-.04,top+.015,roof-.02,.022],[b+.13,top,roof,.035],
+    [c-.09,top,roof,.035],[c+.066,top+.014,roof-.024,.022]]);
+  for(const d of [-1,1]){
+    const pillar=(z1,z2,w,part)=>{
+      const x=d*(side+.009),t=d*(top+.01);
+      const p=[x,low,z1-w],q=[x,low,z1+w],v=[t,high,z2+w],k=[t,high,z2-w];
+      if(d>0)part.quad(p,k,v,q);else part.quad(p,q,v,k);
+    };
+    pillar(a,b,.057,paint);pillar(e,c,gt?.11:.085,paint);
+    if(!van)pillar(gt?.17:.235,gt?.14:.27,.045,trim);
+    if(suv)pillar(1.27,1.23,.041,trim);
+    alloy.box(d*side,belt+.009,(a+e)/2,.028,.023,e-a);
+    paint.box(d*(W-.075),belt+.106,a+.29,.15,.096,.205,.038);
+    trim.box(d*(W-.054),belt-.125,van?-1.15:.07,.035,.04,.18,.012);
+    if(!gt&&!van)trim.box(d*(W-.041),belt-.104,1.10,.034,.04,.17,.012);
+    trim.box(d*(W-.067),van?.36:gt?.175:suv?.305:.232,(front+rear)/2,.108,.105,rear-front-.54,.032);
+    if(suv){
+      for(const z of [-.45,1.42])trim.box(d*.68,roof+.029,z,.09,.058,.13);
+      alloy.box(d*.68,roof+.073,.48,.071,.064,2.31,.023);
+    }
+    // The dark wheel well sits behind the tire face, the painted/black lip just outside it.
+    for(const z of [front,rear]){
+      const steps=suv?6:14;
+      const arc=(i,radius,x)=>{
+        const t=i*Math.PI/steps;
+        const y=Math.sin(t),l=Math.cos(t),k=suv?1/Math.max(.81,Math.abs(y),Math.abs(l)):1;
+        return [d*x,r+y*radius*k,z+l*radius*k];
+      };
+      for(let i=0;i<steps;i++){
+        const j=i+1;
+        const arch=(panel,inner,outer,x)=>{
+          const p=arc(i,inner,x),q=arc(i,outer,x),v=arc(j,outer,x),k=arc(j,inner,x);
+          if(!inner){
+            if(d>0)panel.vertices.push(...p,...v,...q);
+            else panel.vertices.push(...p,...q,...v);
+          }else if(d>0)panel.quad(p,k,v,q);else panel.quad(p,q,v,k);
+        };
+        arch(trim,0,r+.043,W-.024);
+        arch(suv||van?trim:paint,r+.012,r+(suv?.083:.052),W);
+      }
+    }
+  }
+  const bumper=van?.415:suv?.443:gt?.255:.33;
+  trim.box(0,bumper,-L+.117,width-.25,.19,.21,.063);
+  trim.box(0,bumper,L-.11,width-.22,.187,.194,.06);
+  alloy.box(0,bumper-.064,L-.022,gt?1.32:1.05,.044,.04,.014);
+  const frontY=van?.82:suv?.788:gt?.441:.553;
+  trim.box(0,frontY-.048,-L+.055,.89,gt?.099:.214,.084,.038);
+  for(let j=0;j<(gt?1:3);j++)alloy.box(0,frontY-.105+j*.057,-L+.009,.756,.018,.015);
+  const tailY=van?.584:suv?.926:gt?.625:.717;
+  trim.box(0,tailY,L-.066,width-.22,.145,.102,.039);
+  if(!van&&!suv)tail.box(0,tailY,L-.020,1.46,gt?.032:.045,.032,.01);
+  alloy.box(0,tailY-.149,L-.024,.385,.122,.041,.018);
+  for(const d of [-1,1]){
+    const blink=d<0?parts.left:parts.right;
+    head.box(d*(W-.289),frontY,-L+.054,.341,gt?.067:.114,.106,.026,d*(gt?.16:.045));
+    fog.box(d*(W-.285),bumper,-L+.021,.21,.056,.042,.021);
+    blink.box(d*(W-.101),frontY,-L+.067,.085,.091,.13,.02);
+    blink.box(d*(W-.109),tailY,L-.056,.106,.094,.112,.019);
+    tail.box(d*(W-.30),tailY,L-.041,.291,gt?.061:.104,.082,.024,d*(gt?.22:0));
+    if(suv)tail.box(d*.77,1.146,L-.063,.095,.51,.10,.029);
+    if(gt){
+      trim.box(d*.52,.87,1.89,.071,.306,.143,.025);
+      trim.box(d*.868,1.05,1.94,.044,.191,.38,.02);
+      for(let j=0;j<3;j++)alloy.box(d*(.26+j*.128),.219,L-.052,.03,.145,.10,.012);
+    }
+  }
+  if(gt){
+    parts.wing=new Panels();
+    parts.wing.box(0,1.033,1.96,1.762,.069,.306,.024);
+  }
+  if(suv)paint.box(0,high+.029,1.95,1.58,.075,.465,.028);
+  const stopZ=van?L-.024:suv?2.173:gt?2.115:1.67;
+  stop.box(0,van?2.31:suv?high:gt?1.031:belt+.046,stopZ,.65,.054,.047,.016);
+  const geometry={};
+  for(const key in parts)geometry[key]=parts[key].geometry();
+  return {spec,geometry,wheels:wheels(r)};
+}
+
+function createFleet(scene,fx,u){
+  const models=designs.map(buildDesign),materials=new Set();
+  function cel(color,id,spec=0,emission=color,strength=0){
+    const mat=createCelMRTMaterial(u,{color,id,spec,emission,strength,protect:true,speedProtect:false,pulse:0});
+    materials.add(mat);return mat;
+  }
+  const finishes=paints.map(color=>cel(color,.27,.41));
+  const surfaces={
+    paint:finishes[0],glass:cel('#244052',.53,.82),trim:cel('#263340',.14,.11),
+    alloy:cel('#bdc8c6',.67,.63),cargo:cel('#e8e5d9',.39,.17),wing:cel('#31405a',.86,.62),
+    head:cel('#cadada',.77,.27,'#fff4d6'),fog:cel('#d4ad74',.77,.13,'#ffbe50'),
+    tail:cel('#ab283b',.77,.23,'#ff192c'),stop:cel('#771b2e',.77),left:cel('#a66428',.77)
+  };
+  surfaces.right=surfaces.left;
+  const bright=cel('#ff3428',.77,0,'#ff1120',8.7),amber=cel('#ffae36',.77,0,'#ff9c11',6.4);
+  const tire=cel('#1f2934',.14,.04),hub=cel('#a6b9c3',.66,.72);
+  const pool=createGroundPoolFXMaterial(u,{color:'#ffedbe',falloff:2.6,softSpan:.055});
+  const plane=new T.PlaneGeometry(4.5,9).rotateX(-Math.PI/2);
+  const root=new T.Group(),lights=new T.Group();
+  scene.add(root);fx.add(lights);
+  const frame=sampleLane(0,0),matrix=new T.Matrix4(),back=new T.Vector3();
+  function makeSlot(){
+    const car=new T.Group(),body=new T.Group(),parts={},axles=[];
+    const spot=new T.Mesh(plane,pool);
+    root.add(car);lights.add(spot);car.add(body);
+    car.visible=spot.visible=false;
+    function mesh(parent,geometry,material){
+      const m=new T.Mesh(geometry,material);
+      m.layers.enable(1);parent.add(m);return m;
+    }
+    for(const key in surfaces)parts[key]=mesh(body,models[0].geometry[key]||models[0].geometry.paint,surfaces[key]);
+    for(let i=0;i<4;i++){
+      const pivot=new T.Group();car.add(pivot);axles.push(pivot);
+      for(const mat of [tire,hub]){
+        const m=mesh(pivot,models[0].wheels[0],mat);
+        if(!(i&1))m.rotation.y=Math.PI;
+      }
+    }
+    return {car,body,parts,axles,spot};
+  }
+  function fit(slot,index,color){
+    const {geometry,wheels,spec}=models[index],{car,parts,axles}=slot;
+    car.visible=true;
+    for(const key in parts){
+      parts[key].visible=!!geometry[key];
+      if(geometry[key])parts[key].geometry=geometry[key];
+    }
+    parts.paint.material=finishes[color];
+    for(let i=0;i<4;i++){
+      const wheel=axles[i];
+      wheel.position.set((i&1?1:-1)*(spec.width/2-.125),spec.r,i<2?spec.front:spec.rear);
+      wheel.children[0].geometry=wheels[0];wheel.children[1].geometry=wheels[1];
+    }
+  }
+  function present(slots,alpha,weather){
+    const mode=weather.headlight,lit=mode!=='daytime',fog=mode==='fog'||mode==='low-fog'||mode==='fog-low';
+    surfaces.head.uniforms.uGlow.value=mode==='high'?4.5:mode==='fog'?.8:lit?2.8:0;
+    surfaces.fog.uniforms.uGlow.value=fog?3.8:0;
+    surfaces.tail.uniforms.uGlow.value=lit?2.5:.44;
+    pool.uniforms.uIntensity.value=mode==='high'?.59:fog?.46:.31;
+    for(let i=0;i<slots.length;i++){
+      const v=slots[i];if(!v.active)continue;
+      const {car,body,parts,axles,spot,spec}=v;
+      const s=T.MathUtils.lerp(v.prevS,v.s,alpha),lane=T.MathUtils.lerp(v.prevLane,v.lane,alpha);
+      const {pos,right,up,tangent}=sampleLane(s,lane,0,frame);
+      car.position.copy(pos).sub(u.uOriginOffset.value);
+      matrix.makeBasis(right,up,back.copy(tangent).negate());
+      car.quaternion.setFromRotationMatrix(matrix);
+      const phase=v.state==='evading'?v.clock/CHANGE:0;
+      const steer=(v.targetLane-v.from)*Math.sin(Math.PI*phase);
+      car.rotateY(-.085*steer);body.rotation.z=.064*steer*Math.cos(phase*Math.PI);
+      const spin=-(v.spin-(v.s-s)/spec.r);
+      for(let j=0;j<4;j++)axles[j].rotation.x=spin;
+      parts.stop.material=v.braking?bright:surfaces.stop;
+      parts.tail.material=v.braking?bright:surfaces.tail;
+      const blink=v.signal!==0&&((v.clock+(v.state==='evading'?NOTICE:0))*3.2)%1<.52;
+      parts.left.material=blink&&v.signal<0?amber:surfaces.left;
+      parts.right.material=blink&&v.signal>0?amber:surfaces.right;
+      spot.visible=lit;
+      if(lit){
+        spot.quaternion.copy(car.quaternion);
+        spot.position.copy(car.position).addScaledVector(tangent,spec.length*.5+3.4).addScaledVector(up,.072);
+      }
+    }
+  }
+  function dispose(){
+    scene.remove(root);fx.remove(lights);
+    for(const m of models){
+      for(const key in m.geometry)m.geometry[key].dispose();
+      for(const g of m.wheels)g.dispose();
+    }
+    materials.forEach(m=>m.dispose());pool.dispose();plane.dispose();
+  }
+  return {makeSlot,fit,present,dispose};
+}
+
+// Distances and speeds inside the simulation are metres and m/s, including on bends.
+export function createTrafficSystem(scene,fxScene,u){
+  const fleet=createFleet(scene,fxScene,u);
+  const slots=Array.from({length:12},(_,slot)=>({
+    ...fleet.makeSlot(),slot,active:false,serial:0,spec:designs[0],s:0,prevS:0,lane:0,prevLane:0,
+    from:0,targetLane:0,mask:0,v:0,cruise:0,state:'cruising',signal:0,clock:0,spin:0,
+    braking:false,passed:false,considered:false
+  }));
+  const order=new Array(slots.length);
+  let rules=modes.casual,active=0,avoidances=0,serial=0,spawnIn=0,steady=0,lastSpeed=0,lastLane=0;
+  let seed=0;
+  function random(){
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    return seed/4294967296;
+  }
+  function nextInterval(){return rules.interval+rules.jitter*random();}
+  function release(v){
+    v.active=v.car.visible=v.spot.visible=false;active--;
+  }
+
+  // A wall in ANY ±28 m window also exists in a 56 m interval starting
+  // at its rearmost car. Check every such start containing the new reservation.
+  function permits(s,mask){
+    for(let i=-1;i<slots.length;i++){
+      if(i>=0&&!slots[i].active)continue;
+      const start=i<0?s:slots[i].s;
+      if(start>s||s-start>SPAN)continue;
+      let lanes=mask;
+      for(let j=0;j<slots.length;j++){
+        const b=slots[j];
+        if(b.active&&b.s>=start&&b.s-start<=SPAN)lanes|=b.mask;
+      }
+      if(lanes===ALL)return false;
+    }
+    return true;
+  }
+  function place(s,lane,kmh,index,test=false){
+    let i=0;while(slots[i].active)i++;
+    const v=slots[i];
+    v.active=true;active++;v.serial=++serial;v.spec=designs[index];
+    v.s=v.prevS=s;v.lane=v.prevLane=v.from=v.targetLane=lane;
+    v.mask=1<<lane;v.v=v.cruise=kmh/3.6;
+    v.state='cruising';v.clock=v.signal=v.spin=0;
+    v.passed=v.braking=false;v.considered=test;
+    fleet.fit(v,index,Math.floor(random()*paints.length));
+    return v.slot;
+  }
+  function reset(mode='casual',s=0){
+    if(mode!=='casual'&&mode!=='challenge')throw new RangeError('Invalid mode');
+    for(let i=0;i<slots.length;i++)if(slots[i].active)release(slots[i]);
+    rules=modes[mode];avoidances=steady=0;seed=83617;
+    if(rules===modes.casual){
+      place(s+26,2,83,0);place(s+53,0,139,2);
+      place(s+83,0,89,1);place(s+130,3,70,3);
+    }else{
+      place(s+30,2,54,3);place(s+49,0,156,2);place(s+82,0,67,1);
+      place(s+108,3,91,0);place(s+155,1,53,3);place(s+194,2,105,0);
+    }
+    spawnIn=nextInterval();
+  }
+  function spawn(playerS,kmh){
+    const roll=random(),band=roll<rules.slow?0:roll<rules.medium?2:4;
+    const speed=T.MathUtils.lerp(rules.ranges[band],rules.ranges[band+1],random());
+    const type=band===4?2:band===0&&random()<.58?3:random()<.5?0:1;
+    const behind=speed>kmh+8&&random()<.75;
+    for(let i=0;i<12;i++){
+      const lane=band===4?Math.floor(random()*2):Math.floor(random()*LANE_COUNT);
+      const s=playerS+(behind?-71+random()*12:177+random()*147);
+      const bit=1<<lane;
+      if(!permits(s,bit))continue;
+      let safe=true;
+      for(let j=0;j<slots.length;j++){
+        const b=slots[j];
+        if(b.active&&(b.mask&bit)&&Math.abs(b.s-s)<19){safe=false;break;}
+      }
+      if(safe){place(s,lane,speed,type);return;}
+    }
+  }
+  function spawnTrafficTest(playerS,lane,rel,kmh,index=0){
+    if(!Number.isInteger(lane)||lane<0||lane>=LANE_COUNT||!Number.isFinite(rel)||
+      !Number.isFinite(kmh)||kmh<0||!Number.isInteger(index)||!designs[index])throw new RangeError('Invalid test car');
+    const s=playerS+rel,bit=1<<lane;
+    for(let i=0;i<slots.length;i++){
+      const b=slots[i];
+      if(b.active&&(b.mask&bit)&&Math.abs(b.s-s)<12)release(b);
+    }
+    // The probe owns its requested station, but never bypasses the population or wall limits.
+    while(active>=rules.max||!permits(s,bit)){
+      let victim=null;
+      for(let i=0;i<slots.length;i++){
+        const b=slots[i];
+        if(!b.active||(active<rules.max&&Math.abs(b.s-s)>SPAN))continue;
+        if(!victim||Math.abs(b.s-playerS)>Math.abs(victim.s-playerS))victim=b;
+      }
+      release(victim);
+    }
+    return place(s,lane,kmh,index,true);
+  }
+  function clearRecovery(playerS,lane,culprit){
+    for(let i=0;i<slots.length;i++){
+      const b=slots[i];
+      if(b.active&&(b.serial===culprit||((b.mask&(1<<lane))&&Math.abs(b.s-playerS)<=55)))release(b);
+    }
+  }
+  function clearSide(v,lane,courtesy){
+    if(lane<0||lane>=LANE_COUNT)return false;
+    const bit=1<<lane;
+    for(let i=0;i<slots.length;i++){
+      const b=slots[i];
+      if(b===v||!b.active||!(b.mask&bit))continue;
+      const gap=b.s-v.s,clearance=(v.spec.length+b.spec.length)*.5+(courtesy?60:6);
+      if(sweptOverlap(gap,gap+(b.v-v.v)*LOOK,0,0,clearance,0))return false;
+    }
+    return permits(v.s,bit|v.mask);
+  }
+  function finish(v,lane){
+    v.from=v.lane=v.targetLane=lane;v.mask=1<<lane;
+    v.clock=v.signal=0;v.state='cruising';
+  }
+  function plan(v,dt,playerS,playerLane,kmh){
+    if(v.state==='signaling'){
+      v.clock+=dt;
+      if(v.clock+1e-9>=NOTICE){
+        if(!clearSide(v,v.targetLane,false)){finish(v,v.from);return;}
+        v.state='evading';v.clock=0;avoidances++;
+      }
+      return;
+    }
+    if(v.state==='evading'){
+      v.clock+=dt;
+      const t=Math.min(1,v.clock/CHANGE);
+      v.lane=v.from+v.signal*t*t*(3-2*t);
+      if(v.clock+1e-9>=CHANGE)finish(v,v.targetLane);
+      return;
+    }
+    let closing=false,courtesy=false;
+    for(let j=0;j<slots.length;j++){
+      const b=slots[j];
+      if(!b.active||b.s<=v.s||!(v.mask&b.mask)||v.cruise<=b.v)continue;
+      const gap=b.s-v.s;
+      if(sweptOverlap(gap,gap+(b.v-v.cruise)*LOOK,0,0,(v.spec.length+b.spec.length)*.5+5,0)){
+        closing=true;break;
+      }
+    }
+    // Once per encounter, and only on a steady approach. Challenge never looks at the rider.
+    if(!closing&&rules===modes.casual&&!v.considered&&steady>1.2&&Math.abs(playerLane-v.lane)<.25&&
+       v.s-playerS>22&&v.s-playerS<52&&kmh>v.v*3.6+10){
+      v.considered=true;courtesy=random()<.09;
+    }
+    if(!closing&&!courtesy)return;
+    let lane=v.from-1;
+    if(!clearSide(v,lane,courtesy)){
+      lane=v.from+1;if(!clearSide(v,lane,courtesy))return;
+    }
+    v.targetLane=lane;v.signal=lane-v.from;v.mask|=1<<lane;
+    v.state='signaling';v.clock=0;
+  }
+
+  function move(v,i,dt){
+    let desired=v.cruise,limit=Infinity,lanes=v.mask,wall=false;
+    // Front cars have moved already. Scan nearest first (in pre-step order).
+    // A faster rear car must not close the last 56 m separating all four lanes,
+    // even if nobody has just spawned or changed lanes. Include both reservations.
+    for(let j=i-1;j>=0;j--){
+      const b=order[j],gap=b.prevS-v.prevS;
+      if(b.mask&v.mask){
+        const space=(v.spec.length+b.spec.length)*.5+2;
+        limit=Math.min(limit,b.s-space);
+        desired=Math.min(desired,b.v+Math.max(0,gap-space-2)/LOOK);
+      }
+      lanes|=b.mask;
+      if(lanes===ALL)wall=true;
+      if(wall){
+        limit=Math.min(limit,b.s-SPAN-.001);
+        desired=Math.min(desired,b.v+Math.max(0,gap-SPAN-1)/LOOK);
+      }
+    }
+    const old=v.v;
+    v.v=Math.max(0,Math.min(old+dt*3.4,Math.max(old-dt*11,desired),(limit-v.s)/dt));
+    v.braking=v.v<old-.001;
+    v.s+=v.v*dt;v.spin=(v.spin+v.v*dt/v.spec.r)%(Math.PI*2);
+  }
+  function step(dt,playerS,playerLane,kmh){
+    if(Math.abs(kmh-lastSpeed)<.05&&Math.abs(playerLane-lastLane)<.001)steady+=dt;else steady=0;
+    lastSpeed=kmh;lastLane=playerLane;
+    let n=0;
+    // Stable slot priority for reservations, stable longitudinal priority for integration.
+    for(let i=0;i<slots.length;i++){
+      const v=slots[i];if(!v.active)continue;
+      v.prevS=v.s;v.prevLane=v.lane;
+      plan(v,dt,playerS,playerLane,kmh);
+      let j=n++;
+      while(j>0&&order[j-1].s<v.s){order[j]=order[j-1];j--;}
+      order[j]=v;
+    }
+    for(let i=0;i<n;i++){
+      const v=order[i];move(v,i,dt);
+      if(v.s<playerS-75||v.s>playerS+360)release(v);
+    }
+    spawnIn-=dt;
+    if(spawnIn<=0&&active<rules.max){spawn(playerS,kmh);spawnIn=nextInterval();}
+  }
+  function snapshot(playerS){
+    return slots.filter(v=>v.active).map(v=>({
+      slot:v.slot,type:v.spec.type,lane:v.lane,targetLane:v.targetLane,relS:v.s-playerS,
+      speed:v.v*3.6,braking:v.braking,signal:v.signal
+    }));
+  }
+  function recenter(delta){
+    for(let i=0;i<slots.length;i++){
+      const v=slots[i];if(!v.active)continue;
+      v.car.position.sub(delta);v.spot.position.sub(delta);
+    }
+  }
+  function dispose(){
+    for(let i=0;i<slots.length;i++)if(slots[i].active)release(slots[i]);
+    fleet.dispose();
+  }
+  reset();
+  return {slots,reset,step,spawnTrafficTest,clearRecovery,snapshot,recenter,dispose,
+    present(alpha,weather){fleet.present(slots,alpha,weather);},
+    get max(){return rules.max;},get active(){return active;},get avoidances(){return avoidances;}};
+}
