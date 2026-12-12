@@ -751,6 +751,8 @@ export function createPelicanBike(scene, fxScene, u) {
 
   const steerTurn = new T.Group();
   steerPivot.add(steerTurn);
+  const cockpit = new T.Group();
+  steerTurn.add(cockpit);
 
   // Upper & lower sculpted triple clamps
   const clampShape = new T.Shape();
@@ -762,10 +764,20 @@ export function createPelicanBike(scene, fxScene, u) {
   clampShape.closePath();
   const clampGeo = new T.ExtrudeGeometry(clampShape, { depth: 0.024, bevelEnabled: true, bevelSize: 0.005, bevelThickness: 0.005, bevelSegments: 2 });
   clampGeo.rotateX(Math.PI * 0.5);
-  addMesh(clampGeo, matCarbon, steerTurn, 0, 0.045, 0);
+  addMesh(clampGeo, matCarbon, cockpit, 0, 0.045, 0);
   addMesh(clampGeo, matCarbon, steerTurn, 0, -0.11, 0);
   // Central steering stem nut
-  addMesh(new T.CylinderGeometry(0.026, 0.028, 0.032, 12), matGold, steerTurn, 0, 0.056, 0.004);
+  addMesh(new T.CylinderGeometry(0.026, 0.028, 0.032, 12), matGold, cockpit, 0, 0.056, 0.004);
+  // Extend the fork tops to the raised clip-ons only in the helmet view.
+  const risers = new T.Group();
+  cockpit.add(risers);
+  risers.visible = false;
+  for (const side of [-1, 1]) {
+    const x = side * .112;
+    addMesh(new T.CylinderGeometry(.029, .029, .16, 16), matGold, risers, x, -.024, 0);
+    addMesh(new T.CylinderGeometry(.021, .021, .009, 12), matTitanium, risers, x, .058, 0);
+    addMesh(new T.CylinderGeometry(.013, .013, .008, 6), matCarbon, risers, x, .065, 0);
+  }
 
   // Inverted Gold Front Forks (upper gold outer tube + lower chrome stanchion + radial caliper mount)
   const forkUpperGeo = new T.CylinderGeometry(0.029, 0.026, 0.36, 14);
@@ -831,14 +843,14 @@ export function createPelicanBike(scene, fxScene, u) {
       [side * 0.22, 0.012, 0.035],
       [side * 0.34, -0.005, 0.082]
     ];
-    addMesh(createTaperedTube(barCurve, () => 0.014, 10, 8), matCarbon, steerTurn);
+    addMesh(createTaperedTube(barCurve, () => 0.014, 10, 8), matCarbon, cockpit);
     // Textured rubber grip + gold bar-end cap
     const gripCurve = [
       [side * 0.215, 0.012, 0.034],
       [side * 0.345, -0.006, 0.084]
     ];
-    addMesh(createTaperedTube(gripCurve, () => 0.021, 8, 10), matTire, steerTurn);
-    const endCap = addMesh(new T.CylinderGeometry(0.018, 0.015, 0.028, 10), matGold, steerTurn, side * 0.356, -0.008, 0.089);
+    addMesh(createTaperedTube(gripCurve, () => 0.021, 8, 10), matTire, cockpit);
+    const endCap = addMesh(new T.CylinderGeometry(0.018, 0.015, 0.028, 10), matGold, cockpit, side * 0.356, -0.008, 0.089);
     endCap.rotation.z = side * Math.PI * 0.47;
     endCap.rotation.y = -side * 0.34;
     // Curved brake / clutch lever
@@ -847,16 +859,16 @@ export function createPelicanBike(scene, fxScene, u) {
       [side * 0.27, 0.004, -0.012],
       [side * 0.335, -0.004, 0.025]
     ];
-    addMesh(createTaperedTube(leverCurve, t => lerp(0.007, 0.0045, t), 10, 6), matGold, steerTurn);
+    addMesh(createTaperedTube(leverCurve, t => lerp(0.007, 0.0045, t), 10, 6), matGold, cockpit);
     // Exact IK hand anchor on grip center
     gripTargets[i].position.set(side * 0.285, 0.004, 0.062);
-    steerTurn.add(gripTargets[i]);
+    cockpit.add(gripTargets[i]);
   }
   // Compact digital TFT dash pod
   const dashGeo = new T.BoxGeometry(0.14, 0.068, 0.025);
-  const dashMesh = addMesh(dashGeo, matCarbon, steerTurn, 0, 0.085, -0.065, false);
+  const dashMesh = addMesh(dashGeo, matCarbon, cockpit, 0, 0.085, -0.065, false);
   dashMesh.rotation.x = -0.55;
-  const dashScreen = addMesh(new T.BoxGeometry(0.115, 0.048, 0.006), matNeonChassis, steerTurn, 0, 0.088, -0.053, false);
+  const dashScreen = addMesh(new T.BoxGeometry(0.115, 0.048, 0.006), matNeonChassis, cockpit, 0, 0.088, -0.053, false);
   dashScreen.rotation.x = -0.55;
 
   // --- Rear Wheel, Sculpted Carbon Swingarm, Helical Gold Mono-Shock & Chain ---
@@ -1152,10 +1164,13 @@ export function createPelicanBike(scene, fxScene, u) {
   // 2. ARTICULATED 3D PELICAN RIDER
   // =========================================================================
 
+  const riderGroup = new T.Group();
+  leanPivot.add(riderGroup);
+
   // --- Torso, Plump Feathered Body, Tail Feathers & Deep-Teal Racing Vest ---
   const torsoGroup = new T.Group();
   torsoGroup.position.set(0, 0.83, 0.24);
-  leanPivot.add(torsoGroup);
+  riderGroup.add(torsoGroup);
 
   // Plump sculpted avian body (cream-white feathers)
   const bodyGeo = createLoftGeometry([
@@ -1237,7 +1252,7 @@ export function createPelicanBike(scene, fxScene, u) {
   neckGeo.setAttribute('position', neckPosAttr);
   neckGeo.setAttribute('normal', neckNormAttr);
   neckGeo.setIndex(neckIndices);
-  const neckMesh = addMesh(neckGeo, matFeatherNeck, leanPivot);
+  const neckMesh = addMesh(neckGeo, matFeatherNeck, riderGroup);
   neckMesh.frustumCulled = false;
 
   // Precomputed cos/sin table for neck cross-section
@@ -1252,7 +1267,7 @@ export function createPelicanBike(scene, fxScene, u) {
   // --- Iconic Pelican Head, Helmet, Expressive Eyes, Long Bill & Fluttering Throat Pouch ---
   const headGroup = new T.Group();
   headGroup.position.set(0, 1.48, -0.02);
-  leanPivot.add(headGroup);
+  riderGroup.add(headGroup);
 
   // White feathered cranium & cheeks
   const skullGeo = new T.SphereGeometry(0.112, 20, 16);
@@ -1421,7 +1436,7 @@ export function createPelicanBike(scene, fxScene, u) {
 
   // --- Coral-Red Flowing Silk Scarf (3D Collar + Dual Physics Ribbons, Pre-allocated!) ---
   const scarfCollarGroup = new T.Group();
-  leanPivot.add(scarfCollarGroup);
+  riderGroup.add(scarfCollarGroup);
   const collarRing = new T.TorusGeometry(0.105, 0.036, 12, 24);
   collarRing.rotateX(Math.PI * 0.5);
   collarRing.scale(1.05, 0.95, 1.18);
@@ -1445,10 +1460,10 @@ export function createPelicanBike(scene, fxScene, u) {
     geo.setAttribute('position', pAttr);
     geo.setAttribute('normal', nAttr);
     geo.setIndex(idx);
-    const mesh = addMesh(geo, matScarf, leanPivot);
+    const mesh = addMesh(geo, matScarf, riderGroup);
     mesh.frustumCulled = false;
     return {
-      geo, pAttr, nAttr, pos, norm, segs,
+      mesh, geo, pAttr, nAttr, pos, norm, segs,
       cx: new Float32Array(segs + 1),
       cy: new Float32Array(segs + 1),
       cz: new Float32Array(segs + 1),
@@ -1490,7 +1505,7 @@ export function createPelicanBike(scene, fxScene, u) {
     const upperGroup = new T.Group();
     const forearmGroup = new T.Group();
     const gloveGroup = new T.Group();
-    leanPivot.add(upperGroup, forearmGroup, gloveGroup);
+    riderGroup.add(upperGroup, forearmGroup, gloveGroup);
     addMesh(upperWingGeo, matFeatherWing, upperGroup);
     // Vest shoulder cap
     addMesh(new T.SphereGeometry(0.072, 12, 10), matVest, upperGroup, 0, 0, 0.025);
@@ -1513,7 +1528,7 @@ export function createPelicanBike(scene, fxScene, u) {
 
   // --- Racing Bent Legs, Gold Knee Armor & Iconic 3-Toed Gold-Armored Webbed Boots ---
   const legsGroup = new T.Group();
-  leanPivot.add(legsGroup);
+  riderGroup.add(legsGroup);
   const webbedFootGeo = createWebbedFootGeometry();
   const shinGuardGeo = createLoftGeometry([
     { x: 0, y: 0, z: 0, rx: 0.052, ry: 0.054, pitch: Math.PI * 0.5 },
@@ -1561,20 +1576,15 @@ export function createPelicanBike(scene, fxScene, u) {
 
   // Bake static meshes within each rigid articulated sub-group into minimal draw calls & dispose temp geos!
   const articulatedStops = new Set([
-    steerPivot, steerTurn, frontAxleMount, frontWheel, rearWheel,
+    steerPivot, steerTurn, cockpit, risers, frontAxleMount, frontWheel, rearWheel,
+    riderGroup, scarfTailLong.mesh, scarfTailShort.mesh,
     torsoGroup, tailTuftGroup, neckMesh, headGroup, pouchMesh, scarfCollarGroup,
     ...wings.flatMap(w => [w.upperGroup, w.forearmGroup, w.gloveGroup])
   ]);
-  // Exclude dynamic scarf ribbons from leanPivot bake
-  leanPivot.traverse(o => {
-    if (o.isMesh && (o.geometry === scarfTailLong.geo || o.geometry === scarfTailShort.geo)) {
-      articulatedStops.add(o);
-    }
-  });
   const tempSourceGeos = new Set();
   for (const grp of [
-    leanPivot, steerTurn, frontAxleMount, frontWheel, rearWheel,
-    torsoGroup, tailTuftGroup, headGroup, scarfCollarGroup,
+    leanPivot, steerTurn, cockpit, risers, frontAxleMount, frontWheel, rearWheel,
+    riderGroup, torsoGroup, tailTuftGroup, headGroup, scarfCollarGroup,
     ...wings.flatMap(w => [w.upperGroup, w.forearmGroup, w.gloveGroup])
   ]) {
     for (const g of bakeStaticSubtree(grp, articulatedStops)) tempSourceGeos.add(g);
@@ -2608,7 +2618,9 @@ void main(){
     const rush = smoothstep(160, 220, speedKmh);
     const pulse = lerp(.90 + .14 * Math.sin(time * 21),
       .96 + .13 * Math.sin(time * 32) + .055 * Math.sin(time * 47), spool);
-    const flameLen = (lerp(.18, .52, cruise) + spool * 1.14 + rush * 1.06 + .85 * ion + .9 * od) * pulse;
+    // Keep the brightness pulse, but damp its axial travel at full boost (peak 3.26 m).
+    const flameLen = (lerp(.18, .52, cruise) + spool * 1.14 + rush * 1.06 + .14 * ion + .34 * od)
+      * lerp(pulse, .96, .68 * od);
     const flameRad = lerp(.75, 1.46, turbo) + .24 * ion + .21 * od;
     const flameIntensity = (lerp(.28, .62, cruise) + .44 * spool + .68 * rush) * (1 + rush * (pulse - .96) * .63);
 
@@ -2627,6 +2639,23 @@ void main(){
   // =========================================================================
   // 5. PUBLIC API: setPose, update, recenter, getState, dispose
   // =========================================================================
+
+  function setVisible(visible) {
+    root.visible = fxGround.visible = fxBody.visible = visible;
+    fxHead.visible = visible && riderGroup.visible;
+  }
+
+  function setFirstPerson(enabled) {
+    riderGroup.visible = !enabled;
+    fxHead.visible = root.visible && !enabled;
+    // The first two ribbons trail the helmet; the remaining four belong to the bike.
+    const start = enabled ? 2 * STREAK_SEGS * 6 : 0;
+    streakGeo.setDrawRange(start, streakIdx.length - start);
+    risers.visible = !!enabled;
+    // Lift the clip-ons clear of the tank without moving the steering axis or wheel.
+    if (enabled) cockpit.position.set(0, .14, -.06);
+    else cockpit.position.set(0, 0, 0);
+  }
 
   function setPose(pos, tangent, right, up, roll = 0, steerAngle = 0) {
     currentRoll = Number.isFinite(roll) ? roll : 0;
@@ -2752,6 +2781,8 @@ void main(){
     fxGround,
     fxBody,
     fxHead,
+    setFirstPerson,
+    setVisible,
     setPose,
     update,
     recenter,

@@ -47,7 +47,8 @@ function boot() {
   const shots = [
     { eye: [.95, 2.05, 5.15], focus: [-.08, 1.32, -8.5], fov: 48, maxFov: 66, odFov: 75, drop: .22, label: '追尾纵深' },
     { eye: [3.95, 1.48, 2.35], focus: [-.15, 1.08, -.55], fov: 41, maxFov: 50, odFov: 56, drop: 0, label: '电影侧后方' },
-    { eye: [1.55, .72, 3.65], focus: [.18, 1.15, -6], fov: 58, maxFov: 72, odFov: 80, drop: .14, label: '低机位狂飙' }
+    { eye: [1.55, .72, 3.65], focus: [.18, 1.15, -6], fov: 58, maxFov: 72, odFov: 80, drop: .14, label: '低机位狂飙' },
+    { label: '第一人称', fov: 62, maxFov: 76, odFov: 84, drop: 0, firstPerson: true }
   ];
   const themeNames = { open: '观景高架', cableBridge: '云江斜拉桥', barrier: '弧形声屏障' };
 
@@ -123,10 +124,10 @@ function boot() {
   function setWeather(key, instant = false) { machine.setWeather(key, instant); dirty = true; }
   function setPainterly(enabled) { painterly = !!enabled; pipeline.setPainterly(painterly); dirty = true; }
   function isAtCurrentCap() {
-    return gameMode === 'challenge' && !crashing && speed >= currentMaxSpeed - 1;
+    return !crashing && speed >= currentMaxSpeed - 1;
   }
   function applyStacks(stacks) {
-    overdriveStacks = gameMode === 'challenge' ? clamp(Math.trunc(stacks), 0, MAX_OVERDRIVE_STACKS) : 0;
+    overdriveStacks = clamp(Math.trunc(stacks), 0, MAX_OVERDRIVE_STACKS);
     currentMaxSpeed = BASE_MAX_SPEED + overdriveStacks * OVERDRIVE_STEP_KMH;
     accelMultiplier = 1 + overdriveStacks * OVERDRIVE_ACCEL_STEP;
     speed = Math.min(speed, currentMaxSpeed);
@@ -225,35 +226,51 @@ function boot() {
     }
   }
   function cameraPose(laneNow, roll, renderTime) {
-    const { pos, tangent, right, up } = view, shot = shots[preset], eye = shot.eye, aim = shot.focus;
+    const { pos, tangent, right, up } = view, shot = shots[preset];
     const rush = T.MathUtils.smoothstep(speed, 115, 220);
     const od = T.MathUtils.smoothstep(speed, BASE_MAX_SPEED, 350);
     const kick = T.MathUtils.smoothstep(overdrivePulse, .25, 1);
-    const narrow = clamp((1.15 - camera.aspect) / .72, 0, 1);
-    // Keep the eye inside the parapet, trading lateral reach for trailing distance.
-    const side = preset === 0 ? 1 : shotSide, x = laneOffset(laneNow);
-    const lateral = clamp(eye[0] * side, -6.55 - x, 6.55 - x);
-    const back = Math.sqrt(eye[2] ** 2 + eye[0] ** 2 - lateral ** 2) + narrow * 2.8 + (preset === 0 ? rush * .55 : 0);
-    let height = eye[1] - rush * shot.drop;
+    let vibration = 0;
     if (!paused && !crashing && speed > 110) {
-      height += rush * rush * (.010 * Math.sin(renderTime * 87) + .007 * Math.sin(renderTime * 139));
-      height += od * (.004 * Math.sin(renderTime * 112) + .003 * Math.cos(renderTime * 73));
+      vibration = rush * rush * (.010 * Math.sin(renderTime * 87) + .007 * Math.sin(renderTime * 139));
+      vibration += od * (.004 * Math.sin(renderTime * 112) + .003 * Math.cos(renderTime * 73));
       const phase = (renderTime - jointTime) / .09;
       if (phase >= 0 && phase < 1) {
-        height += .025 * Math.cos(phase * 5.1) * (1 - phase) ** 2;
+        vibration += .025 * Math.cos(phase * 5.1) * (1 - phase) ** 2;
       }
     }
-    camera.position.copy(pos).addScaledVector(right, lateral).addScaledVector(up, height).addScaledVector(tangent, -back + .09 * kick);
-    focus.copy(pos).addScaledVector(right, aim[0] * side).addScaledVector(up, aim[1]).addScaledVector(tangent, -aim[2]);
+    let bank;
+    if (shot.firstPerson) {
+      // The helmet translates with the full lean around the tire patch; the horizon follows only partway.
+      const height = 1.38 - .025 * rush - .012 * od + vibration * .36;
+      const back = .16 - .07 * rush - .035 * od - .012 * kick;
+      camera.position.copy(pos).addScaledVector(up, height * Math.cos(roll))
+        .addScaledVector(right, -height * Math.sin(roll)).addScaledVector(tangent, -back);
+      focus.copy(camera.position).addScaledVector(tangent, 22).addScaledVector(up, -.84 * (1 - rush));
+      bank = roll * .55;
+    } else {
+      const { eye, focus: aim } = shot;
+      const narrow = clamp((1.15 - camera.aspect) / .72, 0, 1);
+      // Keep the eye inside the parapet, trading lateral reach for trailing distance.
+      const side = preset === 0 ? 1 : shotSide, x = laneOffset(laneNow);
+      const lateral = clamp(eye[0] * side, -6.55 - x, 6.55 - x);
+      const back = Math.sqrt(eye[2] ** 2 + eye[0] ** 2 - lateral ** 2) + narrow * 2.8 + (preset === 0 ? rush * .55 : 0);
+      const height = eye[1] - rush * shot.drop + vibration;
+      camera.position.copy(pos).addScaledVector(right, lateral).addScaledVector(up, height).addScaledVector(tangent, -back + .09 * kick);
+      focus.copy(pos).addScaledVector(right, aim[0] * side).addScaledVector(up, aim[1]).addScaledVector(tangent, -aim[2]);
+      bank = preset === 0 ? roll * (.14 + .11 * rush) + right.y * .46 * rush : roll * .06;
+    }
     camera.up.copy(up); camera.lookAt(focus);
     camera.position.add(explosion.getCameraShake());
     camera.rotateY(yaw); camera.rotateX(-pitch);
-    camera.rotateZ(preset === 0 ? roll * (.14 + .11 * rush) + right.y * .46 * rush : roll * .06);
+    camera.rotateZ(bank);
     camera.fov = T.MathUtils.lerp(shot.fov, shot.maxFov, rush) + (shot.odFov - shot.maxFov) * Math.max(od, fovRelease) + 1.65 * kick;
     camera.updateProjectionMatrix();
   }
   function setCamera(index) {
-    preset = clamp(Math.trunc(index) || 0, 0, 2); shotSide = lane < 1.5 ? 1 : -1; yaw = pitch = 0; dirty = true;
+    preset = clamp(Math.trunc(index) || 0, 0, shots.length - 1);
+    bike.setFirstPerson(preset === 3);
+    shotSide = lane < 1.5 ? 1 : -1; yaw = pitch = 0; dirty = true;
   }
   function trigger(zone = 1) {
     const z = clamp(Math.trunc(zone) || 0, 0, 2);
@@ -266,14 +283,31 @@ function boot() {
     jointTime = -Infinity;
     paused = !!value; accumulator = 0; last = performance.now(); resetInterpolation();
     sound.setPaused(paused || tabHidden);
+    if (!paused && hud.isPauseMenuOpen()) hud.setPauseMenuOpen(false);
     dirty = true;
+  }
+
+  function setPauseMenuOpen(open) {
+    if (open) {
+      hud.setDrawerOpen(false);
+      hud.clearInputs();
+      braking = throttling = false;
+    }
+    pause(open);
+    if (open) {
+      syncHud();
+      hud.setPauseMenuOpen(true);
+    }
   }
 
   const hud = createHUD({
     onUserGesture() { sound.unlock(); dirty = true; },
     setWeather(key) { setWeather(key); },
     togglePainterly() { setPainterly(!painterly); },
-    cycleCamera() { setCamera((preset + 1) % 3); },
+    cycleCamera() { setCamera((preset + 1) % shots.length); },
+    setCamera,
+    setMode,
+    setPauseMenuOpen,
     triggerLightning() { trigger(); },
     toggleMute,
     toggleRadio,
@@ -283,8 +317,9 @@ function boot() {
     steer(dir) { setLane(targetLane + dir, false); },
     togglePause() { pause(!paused); },
     dragCamera(dx, dy) {
+      const limit = shots[preset].firstPerson ? .38 : .62;
       yaw = clamp(yaw - dx * .003, -1.12, 1.12);
-      pitch = clamp(pitch + dy * .003, -.62, .62);
+      pitch = clamp(pitch + dy * .003, -limit, limit);
       dirty = true;
     },
     onBlur() { braking = throttling = false; }
@@ -377,7 +412,7 @@ function boot() {
       p.serial = 0;
       const challenge = gameMode === 'challenge';
       const tight = p.ttc <= .38 || p.gap <= 9.5;
-      const extreme = challenge && p.wasAtCap && tight;
+      const extreme = p.wasAtCap && tight;
       const close = p.ttc <= .68 || p.gap <= 18;
       if (!close && p.ttc > 1.15 && p.gap > 32) return;
       const speedMult = Math.max(1, p.speedAtStart / 110);
@@ -397,7 +432,8 @@ function boot() {
         }
         overdrivePulse = 1;
         sound.playExtremeDodge(overdriveStacks);
-        notify(`【极限避让】过载 ×${overdriveStacks} · 上限 ${currentMaxSpeed} KM/H (+${pts})`, 1.85, 'extreme');
+        const bonus = challenge ? ` (+${pts})` : '';
+        notify(`【极限避让】过载 ×${overdriveStacks} · 上限 ${currentMaxSpeed} KM/H${bonus}`, 1.85, 'extreme');
       } else {
         sound.playDodge(lastDodgeGrade);
         const label = close ? '惊险避让' : '安全避让';
@@ -504,7 +540,7 @@ function boot() {
     cameraPose(laneNow, roll, time - (1 - alpha) * stepSize);
     traffic.present(alpha, s);
     const visible = !crashing && (invulnerability <= 0 || Math.floor((2.5 - invulnerability) * 20 + 1e-7) % 2 === 0);
-    bike.root.visible = bike.fxBody.visible = bike.fxGround.visible = bike.fxHead.visible = visible;
+    bike.setVisible(visible);
     const light = explosion.getFlashAmount();
     if (flashLevel !== light) { flashLevel = light; flash.style.opacity = String(light); }
     syncWeather(u, s, time, speed, overdrivePulse);
@@ -554,6 +590,7 @@ function boot() {
     const { audioUnlocked, audioMuted, radioEnabled, gear, rpmNorm } = sound.getState();
     return {
       weatherKey: s.weatherKey, weatherLabel: s.label, transitioning: s.transitioning, transitionProgress: s.transitionProgress,
+      paused, pauseMenuOpen: hud.isPauseMenuOpen(), firstPerson: preset === 3,
       painterlyEnabled: painterly, cameraPreset: preset, speedKmh: speed, fps, drawCalls: renderer.info.render.calls,
       distanceS, lane, targetLane, sectionTheme: track.zone, activeViaductChunks: activeChunks, recenterCount, seamMaxError,
       gameMode, activeTraffic: traffic.active, trafficMax: traffic.max, trafficAvoidances: traffic.avoidances,
@@ -587,7 +624,6 @@ function boot() {
 
   function setOverdriveStacks(stacks) {
     if (crashing || !Number.isFinite(stacks)) return;
-    if (stacks >= 1 && gameMode !== 'challenge') setMode('challenge');
     pendingDodge.serial = 0;
     applyStacks(stacks);
     setSpeed(speed);
@@ -602,7 +638,7 @@ function boot() {
       }
       setSpeed(kmh);
     },
-    setMode, resetRun, setAudioMuted, setRadioEnabled,
+    setMode, resetRun, setAudioMuted, setRadioEnabled, setPauseMenuOpen,
     spawnTrafficTest(laneIndex, relMeters, speedKmh, archetypeIndex = 0) {
       dirty = true; return traffic.spawnTrafficTest(distanceS, laneIndex, relMeters, speedKmh, archetypeIndex);
     },

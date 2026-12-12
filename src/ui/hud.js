@@ -44,6 +44,12 @@ export function createHUD(actions) {
   const simStatusEl = $('simStatus');
   const shotNumberEl = $('shotNumber');
   const cameraLabelEl = $('cameraLabel');
+  const pauseModal = $('pauseModal');
+  const modeOptions = pauseModal.querySelectorAll('[data-mode]');
+  const cameraOptions = pauseModal.querySelectorAll('[data-camera]');
+  const pausePaint = $('pausePaint');
+  const pauseMute = $('pauseMute');
+  const pauseRadio = $('pauseRadio');
 
   // Mobile compact top bar & collapsible weather drawer controls
   const drawerToggleBtn = $('drawerToggle');
@@ -83,27 +89,61 @@ export function createHUD(actions) {
   }
 
   function clearInputs() {
+    dragPointerId = null;
     heldKeys.clear();
     touchThrottle = false;
     touchBrake = false;
     for (let i = 0; i < clearHooks.length; i++) clearHooks[i]();
   }
 
-  // Generate 6 weather preset buttons inside the board
-  const presetButtons = weatherKeys.map((key, i) => {
+  function setPauseMenuOpen(open) {
+    if (open === pauseModal.open) return;
+    if (open) {
+      pauseModal.showModal();
+      pauseModal.scrollTop = 0;
+    } else pauseModal.close();
+  }
+
+  function toggleMenu() {
+    gesture();
+    actions.setPauseMenuOpen(!pauseModal.open);
+  }
+
+  on($('menu'), 'click', toggleMenu);
+  on($('mobileMenu'), 'click', toggleMenu);
+  on($('resume'), 'click', toggleMenu);
+  on(pauseModal, 'cancel', e => {
+    e.preventDefault();
+    actions.setPauseMenuOpen(false);
+  });
+  for (const btn of modeOptions) on(btn, 'click', () => actions.setMode(btn.dataset.mode));
+  for (const btn of cameraOptions) on(btn, 'click', () => actions.setCamera(Number(btn.dataset.camera)));
+  on(pausePaint, 'click', actions.togglePainterly);
+  on(pauseMute, 'click', actions.toggleMute);
+  on(pauseRadio, 'click', actions.toggleRadio);
+  on($('pauseRestart'), 'click', () => {
+    gesture();
+    actions.resetRun();
+    actions.setPauseMenuOpen(false);
+  });
+
+  function createPreset(root, key, i) {
     const btn = document.createElement('button');
     btn.type = 'button';
+    btn.dataset.weather = key;
     const swatch = document.createElement('i');
     btn.style.setProperty('--swatch', SWATCHES[i]);
-    btn.title = `${weatherPresets[key].label} [${i + 1}]`;
+    if (root === presetsRoot) btn.title = `${weatherPresets[key].label} [${i + 1}]`;
     btn.append(swatch, weatherPresets[key].label);
-    if (presetsRoot) presetsRoot.append(btn);
+    root.append(btn);
     on(btn, 'click', () => {
       gesture();
       actions.setWeather(key);
     });
     return btn;
-  });
+  }
+  const presetButtons = weatherKeys.map((key, i) => createPreset(presetsRoot, key, i));
+  const pausePresets = weatherKeys.map((key, i) => createPreset($('pauseWeather'), key, i));
 
   // Desktop & drawer action bindings
   on(paintBtn, 'click', () => { gesture(); actions.togglePainterly(); });
@@ -222,13 +262,21 @@ export function createHUD(actions) {
   // Keyboard bindings
   on(window, 'keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Escape' || e.code === 'Escape') {
+      e.preventDefault();
+      if (!e.repeat) toggleMenu();
+      return;
+    }
+    if (pauseModal.open) {
+      if (/^(Key[WASD]|Arrow\w+|Space)$/.test(e.code)) e.preventDefault();
+      return;
+    }
+    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+    if (e.repeat) return;
     gesture();
     if (!isCrashing && (e.code === 'KeyW' || e.code === 'KeyS' || e.code === 'ArrowUp' || e.code === 'ArrowDown')) {
       heldKeys.add(e.code);
     }
-    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
-    if (e.repeat) return;
-
     if (e.code === 'KeyA' || e.code === 'ArrowLeft') actions.steer(-1);
     else if (e.code === 'KeyD' || e.code === 'ArrowRight') actions.steer(1);
     else if (/^Digit[1-6]$/.test(e.code)) actions.setWeather(weatherKeys[Number(e.code.slice(-1)) - 1]);
@@ -240,19 +288,14 @@ export function createHUD(actions) {
     else if (e.code === 'KeyN') actions.toggleMute();
     else if (e.code === 'KeyB') actions.toggleRadio();
     else if (e.code === 'Space') actions.togglePause();
-    else if (e.code === 'Escape' && drawerOpen) setDrawerOpen(false);
   });
   on(window, 'keyup', e => heldKeys.delete(e.code));
   on(window, 'blur', () => {
-    dragPointerId = null;
     clearInputs();
     actions.onBlur?.();
   });
   on(document, 'visibilitychange', () => {
-    if (document.hidden) {
-      dragPointerId = null;
-      clearInputs();
-    }
+    if (document.hidden) clearInputs();
   });
 
   function getInputs() {
@@ -273,6 +316,7 @@ export function createHUD(actions) {
     const weatherIdx = weatherKeys.indexOf(vm.weatherKey);
     for (let i = 0; i < presetButtons.length; i++) {
       presetButtons[i].setAttribute('aria-pressed', String(i === weatherIdx));
+      pausePresets[i].setAttribute('aria-pressed', String(i === weatherIdx));
     }
     if (weatherIndex) weatherIndex.textContent = `0${weatherIdx + 1} / 06`;
     if (weatherDetail) weatherDetail.textContent = vm.weatherDescription;
@@ -285,6 +329,11 @@ export function createHUD(actions) {
 
     const isChallenge = vm.gameMode === 'challenge';
     const soundOn = !vm.audioMuted;
+    for (const btn of modeOptions) btn.setAttribute('aria-pressed', String(btn.dataset.mode === vm.gameMode));
+    for (const btn of cameraOptions) btn.setAttribute('aria-pressed', String(Number(btn.dataset.camera) === vm.cameraPreset));
+    pausePaint.setAttribute('aria-pressed', String(vm.painterly));
+    pauseMute.setAttribute('aria-pressed', String(soundOn));
+    pauseRadio.setAttribute('aria-pressed', String(vm.radioEnabled));
     if (paintBtn) paintBtn.setAttribute('aria-pressed', String(vm.painterly));
     if (muteBtn) muteBtn.setAttribute('aria-pressed', String(soundOn));
     if (radioBtn) radioBtn.setAttribute('aria-pressed', String(vm.radioEnabled));
@@ -302,10 +351,10 @@ export function createHUD(actions) {
     const od = vm.speed > 220;
     instruments.classList.toggle('cap-armed', vm.isAtCurrentCap);
     raceStats.hidden = !isChallenge;
+    overdriveEl.textContent = `×${vm.overdriveStacks}/13 · ${vm.currentMaxSpeed}`;
     if (isChallenge) {
       scoreEl.textContent = String(vm.score);
       bestEl.textContent = String(vm.bestScore);
-      overdriveEl.textContent = `×${vm.overdriveStacks}/13 · ${vm.currentMaxSpeed}`;
     }
     if (speedInput) {
       speedInput.disabled = isCrashing;
@@ -369,6 +418,7 @@ export function createHUD(actions) {
   }
 
   function dispose() {
+    setPauseMenuOpen(false);
     clearInputs();
     abort.abort();
   }
@@ -377,6 +427,8 @@ export function createHUD(actions) {
     sync,
     getInputs,
     clearInputs,
+    setPauseMenuOpen,
+    isPauseMenuOpen: () => pauseModal.open,
     setDrawerOpen,
     isDrawerOpen,
     dispose

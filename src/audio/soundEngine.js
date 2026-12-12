@@ -485,15 +485,22 @@ export function createSoundEngine() {
 
   function unlock() {
     if (disposed || !AudioCtx) return false;
+    const blockedByAutoplay =
+      typeof navigator !== 'undefined' &&
+      navigator.userActivation &&
+      !navigator.userActivation.isActive;
+    if (blockedByAutoplay && !ctx) return false;
     if (!ctx) initGraph();
     if (!ctx) return false;
     if (ctx.state === 'suspended') {
-      ctx.resume().then(() => {
-        if (!ctx || disposed) return;
-        audioUnlocked = ctx.state === 'running';
-        syncMasterGain();
-        syncRadioGain();
-      }).catch(() => {});
+      if (!blockedByAutoplay) {
+        ctx.resume().then(() => {
+          if (!ctx || disposed) return;
+          audioUnlocked = ctx.state === 'running';
+          syncMasterGain();
+          syncRadioGain();
+        }).catch(() => {});
+      }
     } else if (ctx.state === 'running') {
       audioUnlocked = true;
       syncMasterGain();

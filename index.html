@@ -31,8 +31,8 @@
         <div class="race-stats" id="raceStats" hidden>
           <span>SCORE <b id="score">0</b></span>
           <span class="record">BEST <b id="bestScore">0</b></span>
-          <span class="od-meter">OD <b id="overdrive">×0/13 · 220</b></span>
         </div>
+        <div class="od-meter">OD <b id="overdrive">×0/13 · 220</b></div>
       </div>
     </header>
 
@@ -57,6 +57,9 @@
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 10s3-4.5 7.5-4.5S17.5 10 17.5 10s-3 4.5-7.5 4.5S2.5 10 2.5 10z"/><circle cx="10" cy="10" r="2.2"/></svg>
         <span>视角</span>
       </button>
+      <button id="mobileMenu" type="button" class="m-btn" aria-haspopup="dialog" aria-controls="pauseModal" title="暂停菜单">
+        <i class="pause-icon" aria-hidden="true"></i><span>菜单</span>
+      </button>
     </nav>
 
     <aside id="weatherBoard" class="weather-board" aria-label="天气与画面控制">
@@ -64,6 +67,7 @@
         <span>气象台</span>
         <small>ATMOSPHERE</small>
         <b id="weatherIndex">01 / 06</b>
+        <button id="menu" type="button" aria-haspopup="dialog" aria-controls="pauseModal" title="暂停菜单 [Esc]"><i class="pause-icon" aria-hidden="true"></i>菜单</button>
         <button id="drawerClose" type="button" class="drawer-close" aria-label="收起气象抽屉">×</button>
       </div>
       <div id="presets" class="presets" role="group" aria-label="天气预设"></div>
@@ -110,8 +114,38 @@
       <div class="controls">
         <kbd>A/D</kbd> 切道 · <kbd>W/S</kbd> 调速 · <kbd>N</kbd> 音效 · <kbd>B</kbd> 电台 · <kbd>M</kbd> 模式 · <kbd>V</kbd> 视角 · <kbd>P</kbd> 画意 · <kbd>1-6</kbd> 天气 · <kbd>Space</kbd> 暂停
       </div>
-      <div class="shot"><span id="cameraLabel"></span><b id="shotNumber">01</b> / 03</div>
+      <div class="shot"><span id="cameraLabel"></span><b id="shotNumber">01</b> / 04</div>
     </footer>
+
+    <dialog id="pauseModal" class="atlas-panel" aria-labelledby="pauseTitle">
+      <div class="atlas-heading">
+        <div><small>HIGHWAY ATLAS</small><h2 id="pauseTitle">暂停 · 系统设置</h2></div>
+        <button id="resume" class="atlas-resume" type="button" autofocus>继续游戏 <kbd>ESC</kbd></button>
+      </div>
+      <fieldset class="atlas-modes">
+        <legend>驾驶模式</legend>
+        <button type="button" data-mode="casual">休闲<small>无限速过载 · 不计分</small></button>
+        <button type="button" data-mode="challenge">挑战<small>高密车流 · 计分冲榜</small></button>
+      </fieldset>
+      <fieldset class="atlas-cameras">
+        <legend>驾驶视角</legend>
+        <button type="button" data-camera="0">追尾纵深</button>
+        <button type="button" data-camera="1">电影侧后方</button>
+        <button type="button" data-camera="2">低机位狂飙</button>
+        <button type="button" data-camera="3">第一人称</button>
+      </fieldset>
+      <fieldset class="atlas-weather" id="pauseWeather"><legend>实时天气</legend></fieldset>
+      <fieldset class="atlas-switches">
+        <legend>画面与声学</legend>
+        <button id="pausePaint" type="button">画意滤波</button>
+        <button id="pauseMute" type="button">全局音效</button>
+        <button id="pauseRadio" type="button">都市电台</button>
+      </fieldset>
+      <div class="atlas-actions">
+        <button id="pauseRestart" type="button">重新出发</button>
+        <a href="./classic-2d.html">切换到 2D 原版<small>经典 SVG 2D 竞速版</small></a>
+      </div>
+    </dialog>
 
     <div id="fault" role="alert" hidden></div>
     <script type="module" src="./src/main.js"></script>
