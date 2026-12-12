@@ -1,0 +1,367 @@
+import { weatherKeys, weatherPresets } from '../config/weather.js';
+import { LANE_COUNT } from '../world/trackMath.js';
+
+const SWATCHES = ['#7496a7', '#83bbab', '#8395c5', '#ddb675', '#c5dfe3', '#bdad8b'];
+
+export function createHUD(actions) {
+  const $ = id => document.getElementById(id);
+  const abort = new AbortController();
+  const on = (el, type, fn, opts) => {
+    if (!el) return;
+    el.addEventListener(type, fn, opts ? { ...opts, signal: abort.signal } : { signal: abort.signal });
+  };
+
+  const canvas = $('observatory');
+  const eventBar = $('eventBar');
+  const weatherBoard = $('weatherBoard');
+  const presetsRoot = $('presets');
+  const weatherIndex = $('weatherIndex');
+  const weatherDetail = $('weatherDetail');
+  const progressBar = $('progress');
+  const progressValue = $('progressValue');
+  const paintBtn = $('paint');
+  const viewBtn = $('view');
+  const boltBtn = $('bolt');
+  const muteBtn = $('mute');
+  const radioBtn = $('radio');
+  const modeBtn = $('mode');
+  const restartBtn = $('restart');
+  const speedInput = $('speed');
+  const speedValue = $('speedValue');
+  const gearBadge = $('gearBadge');
+  const lanesRoot = $('lanes');
+  const laneLights = lanesRoot ? lanesRoot.children : [];
+  const distanceEl = $('distance');
+  const sectionEl = $('section');
+  const nearMissEl = $('nearMiss');
+  const comboEl = $('combo');
+  const fpsEl = $('fps');
+  const simStatusEl = $('simStatus');
+  const shotNumberEl = $('shotNumber');
+  const cameraLabelEl = $('cameraLabel');
+
+  // Mobile compact top bar & collapsible weather drawer controls
+  const drawerToggleBtn = $('drawerToggle');
+  const drawerCloseBtn = $('drawerClose');
+  const mobileModeBtn = $('mobileMode');
+  const mobileModeLabel = $('mobileModeLabel');
+  const mobileMuteBtn = $('mobileMute');
+  const mobileMuteLabel = $('mobileMuteLabel');
+  const mobileRestartBtn = $('mobileRestart');
+  const mobileViewBtn = $('mobileView');
+  const touchControls = $('touchControls');
+  const touchLeftBtn = $('touchLeft');
+  const touchRightBtn = $('touchRight');
+  const touchBrakeBtn = $('touchBrake');
+  const touchThrottleBtn = $('touchThrottle');
+
+  let drawerOpen = false;
+  let isCrashing = false;
+  let touchThrottle = false;
+  let touchBrake = false;
+  const heldKeys = new Set();
+  const inputSnapshot = { throttle: false, brake: false };
+  const clearHooks = [];
+
+  function gesture() {
+    actions.onUserGesture?.();
+  }
+
+  function setDrawerOpen(open) {
+    drawerOpen = !!open;
+    if (weatherBoard) weatherBoard.classList.toggle('open', drawerOpen);
+    if (drawerToggleBtn) drawerToggleBtn.setAttribute('aria-expanded', String(drawerOpen));
+  }
+
+  function isDrawerOpen() {
+    return drawerOpen;
+  }
+
+  function clearInputs() {
+    heldKeys.clear();
+    touchThrottle = false;
+    touchBrake = false;
+    for (let i = 0; i < clearHooks.length; i++) clearHooks[i]();
+  }
+
+  // Generate 6 weather preset buttons inside the board
+  const presetButtons = weatherKeys.map((key, i) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    const swatch = document.createElement('i');
+    btn.style.setProperty('--swatch', SWATCHES[i]);
+    btn.title = `${weatherPresets[key].label} [${i + 1}]`;
+    btn.append(swatch, weatherPresets[key].label);
+    if (presetsRoot) presetsRoot.append(btn);
+    on(btn, 'click', () => {
+      gesture();
+      actions.setWeather(key);
+    });
+    return btn;
+  });
+
+  // Desktop & drawer action bindings
+  on(paintBtn, 'click', () => { gesture(); actions.togglePainterly(); });
+  on(viewBtn, 'click', () => { gesture(); actions.cycleCamera(); });
+  on(boltBtn, 'click', () => { gesture(); actions.triggerLightning(); });
+  on(muteBtn, 'click', () => { gesture(); actions.toggleMute(); });
+  on(radioBtn, 'click', () => { gesture(); actions.toggleRadio(); });
+  on(modeBtn, 'click', () => { gesture(); actions.toggleMode(); });
+  on(restartBtn, 'click', () => { gesture(); actions.resetRun(); });
+  on(speedInput, 'input', e => {
+    gesture();
+    actions.setSpeed(e.target.valueAsNumber);
+  });
+
+  // Mobile top bar & drawer toggle bindings
+  on(drawerToggleBtn, 'click', () => {
+    gesture();
+    setDrawerOpen(!drawerOpen);
+  });
+  on(drawerCloseBtn, 'click', () => {
+    gesture();
+    setDrawerOpen(false);
+  });
+  on(mobileModeBtn, 'click', () => { gesture(); actions.toggleMode(); });
+  on(mobileMuteBtn, 'click', () => { gesture(); actions.toggleMute(); });
+  on(mobileRestartBtn, 'click', () => { gesture(); actions.resetRun(); });
+  on(mobileViewBtn, 'click', () => { gesture(); actions.cycleCamera(); });
+
+  // Prevent long-press browser context menu on touch controls
+  on(touchControls, 'contextmenu', e => e.preventDefault());
+
+  // Independent multi-touch steer pad buttons (per-button setPointerCapture)
+  function bindSteerPad(el, dir) {
+    if (!el) return;
+    const pointers = new Set();
+    const release = id => {
+      if (id === undefined) pointers.clear();
+      else pointers.delete(id);
+      if (pointers.size === 0) el.classList.remove('active');
+    };
+    on(el, 'pointerdown', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      gesture();
+      if (drawerOpen) setDrawerOpen(false);
+      try { el.setPointerCapture(e.pointerId); } catch {}
+      pointers.add(e.pointerId);
+      el.classList.add('active');
+      actions.steer(dir);
+    });
+    on(el, 'pointerup', e => release(e.pointerId));
+    on(el, 'pointercancel', e => release(e.pointerId));
+    on(el, 'lostpointercapture', e => release(e.pointerId));
+    clearHooks.push(() => release());
+  }
+
+  // Independent multi-touch pedal buttons (simultaneous hold + steer, zero stuck keys)
+  function bindPedal(el, setActive) {
+    if (!el) return;
+    const pointers = new Set();
+    const release = id => {
+      if (id === undefined) pointers.clear();
+      else pointers.delete(id);
+      const active = pointers.size > 0;
+      el.classList.toggle('active', active);
+      setActive(active);
+    };
+    on(el, 'pointerdown', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      gesture();
+      if (drawerOpen) setDrawerOpen(false);
+      if (isCrashing) return;
+      try { el.setPointerCapture(e.pointerId); } catch {}
+      pointers.add(e.pointerId);
+      el.classList.add('active');
+      setActive(true);
+    });
+    on(el, 'pointerup', e => release(e.pointerId));
+    on(el, 'pointercancel', e => release(e.pointerId));
+    on(el, 'lostpointercapture', e => release(e.pointerId));
+    clearHooks.push(() => release());
+  }
+
+  bindSteerPad(touchLeftBtn, -1);
+  bindSteerPad(touchRightBtn, 1);
+  bindPedal(touchBrakeBtn, active => { touchBrake = active; });
+  bindPedal(touchThrottleBtn, active => { touchThrottle = active; });
+
+  // Canvas pointer drag for camera yaw/pitch micro-adjustment
+  let dragPointerId = null;
+  let lastX = 0;
+  let lastY = 0;
+  on(canvas, 'pointerdown', e => {
+    gesture();
+    if (drawerOpen) setDrawerOpen(false);
+    if (dragPointerId !== null) return;
+    dragPointerId = e.pointerId;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    try { canvas.setPointerCapture(dragPointerId); } catch {}
+  });
+  on(canvas, 'pointermove', e => {
+    if (dragPointerId !== e.pointerId) return;
+    actions.dragCamera(e.clientX - lastX, e.clientY - lastY);
+    lastX = e.clientX;
+    lastY = e.clientY;
+  });
+  const endCanvasDrag = e => {
+    if (dragPointerId === e.pointerId) dragPointerId = null;
+  };
+  on(canvas, 'pointerup', endCanvasDrag);
+  on(canvas, 'pointercancel', endCanvasDrag);
+  on(canvas, 'lostpointercapture', endCanvasDrag);
+
+  // Keyboard bindings
+  on(window, 'keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    gesture();
+    if (!isCrashing && (e.code === 'KeyW' || e.code === 'KeyS' || e.code === 'ArrowUp' || e.code === 'ArrowDown')) {
+      heldKeys.add(e.code);
+    }
+    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+    if (e.repeat) return;
+
+    if (e.code === 'KeyA' || e.code === 'ArrowLeft') actions.steer(-1);
+    else if (e.code === 'KeyD' || e.code === 'ArrowRight') actions.steer(1);
+    else if (/^Digit[1-6]$/.test(e.code)) actions.setWeather(weatherKeys[Number(e.code.slice(-1)) - 1]);
+    else if (e.code === 'KeyP') actions.togglePainterly();
+    else if (e.code === 'KeyV') actions.cycleCamera();
+    else if (e.code === 'KeyL') actions.triggerLightning();
+    else if (e.code === 'KeyM') actions.toggleMode();
+    else if (e.code === 'KeyR') actions.resetRun();
+    else if (e.code === 'KeyN') actions.toggleMute();
+    else if (e.code === 'KeyB') actions.toggleRadio();
+    else if (e.code === 'Space') actions.togglePause();
+    else if (e.code === 'Escape' && drawerOpen) setDrawerOpen(false);
+  });
+  on(window, 'keyup', e => heldKeys.delete(e.code));
+  on(window, 'blur', () => {
+    dragPointerId = null;
+    clearInputs();
+    actions.onBlur?.();
+  });
+  on(document, 'visibilitychange', () => {
+    if (document.hidden) {
+      dragPointerId = null;
+      clearInputs();
+    }
+  });
+
+  function getInputs() {
+    if (isCrashing) {
+      inputSnapshot.throttle = false;
+      inputSnapshot.brake = false;
+      return inputSnapshot;
+    }
+    inputSnapshot.throttle = touchThrottle || heldKeys.has('KeyW') || heldKeys.has('ArrowUp');
+    inputSnapshot.brake = touchBrake || heldKeys.has('KeyS') || heldKeys.has('ArrowDown');
+    return inputSnapshot;
+  }
+
+  function sync(vm) {
+    if (vm.crashing && !isCrashing) clearInputs();
+    isCrashing = !!vm.crashing;
+
+    const weatherIdx = weatherKeys.indexOf(vm.weatherKey);
+    for (let i = 0; i < presetButtons.length; i++) {
+      presetButtons[i].setAttribute('aria-pressed', String(i === weatherIdx));
+    }
+    if (weatherIndex) weatherIndex.textContent = `0${weatherIdx + 1} / 06`;
+    if (weatherDetail) weatherDetail.textContent = vm.weatherDescription;
+    if (progressBar) progressBar.style.transform = `scaleX(${vm.transitionProgress})`;
+    if (progressValue) {
+      progressValue.textContent = vm.transitioning
+        ? `${Math.round(vm.transitionProgress * 100)}%`
+        : '稳定';
+    }
+
+    const isChallenge = vm.gameMode === 'challenge';
+    const soundOn = !vm.audioMuted;
+    if (paintBtn) paintBtn.setAttribute('aria-pressed', String(vm.painterly));
+    if (muteBtn) muteBtn.setAttribute('aria-pressed', String(soundOn));
+    if (radioBtn) radioBtn.setAttribute('aria-pressed', String(vm.radioEnabled));
+    if (modeBtn) modeBtn.setAttribute('aria-pressed', String(isChallenge));
+
+    if (mobileModeBtn) mobileModeBtn.setAttribute('aria-pressed', String(isChallenge));
+    if (mobileModeLabel) mobileModeLabel.textContent = isChallenge ? '挑战' : '休闲';
+    if (mobileMuteBtn) mobileMuteBtn.setAttribute('aria-pressed', String(soundOn));
+    if (mobileMuteLabel) mobileMuteLabel.textContent = soundOn ? '音效' : '静音';
+    if (drawerToggleBtn) {
+      drawerToggleBtn.style.setProperty('--swatch', SWATCHES[weatherIdx] || SWATCHES[0]);
+    }
+
+    const roundedSpeed = Math.round(vm.speed);
+    if (speedInput) {
+      speedInput.disabled = isCrashing;
+      speedInput.value = String(roundedSpeed);
+    }
+    if (speedValue) {
+      speedValue.textContent = String(roundedSpeed).padStart(3, '0');
+      speedValue.classList.toggle('fast', vm.speed > 160);
+    }
+    if (gearBadge) {
+      gearBadge.textContent = `G${vm.gear || 1}`;
+      gearBadge.classList.toggle('fast', vm.speed > 160);
+    }
+
+    if (nearMissEl) nearMissEl.textContent = String(vm.nearMissCount);
+    if (comboEl) {
+      comboEl.textContent = `×${vm.combo}`;
+      comboEl.classList.toggle('on', vm.combo > 0);
+    }
+
+    if (eventBar) {
+      eventBar.hidden = !vm.eventActive;
+      eventBar.classList.toggle('crash', isCrashing);
+      eventBar.classList.toggle('challenge', isChallenge);
+      if (!eventBar.hidden) {
+        eventBar.textContent = isCrashing
+          ? `碰撞 · ${vm.crashRemaining.toFixed(1)} s 后恢复`
+          : vm.eventText;
+      }
+    }
+
+    if (distanceEl) distanceEl.textContent = (vm.distanceS / 1000).toFixed(2);
+    if (sectionEl) sectionEl.textContent = vm.sectionLabel;
+
+    const currentLane = Math.round(vm.lane);
+    if (lanesRoot) lanesRoot.setAttribute('aria-label', `第 ${currentLane + 1} 车道，共 ${LANE_COUNT} 条`);
+    for (let i = 0; i < laneLights.length; i++) {
+      laneLights[i].classList.toggle('current', i === currentLane);
+      laneLights[i].classList.toggle('target', i === vm.targetLane);
+    }
+
+    if (touchLeftBtn) touchLeftBtn.classList.toggle('at-edge', vm.targetLane <= 0);
+    if (touchRightBtn) touchRightBtn.classList.toggle('at-edge', vm.targetLane >= LANE_COUNT - 1);
+
+    if (fpsEl) fpsEl.textContent = String(Math.round(vm.fps));
+    if (simStatusEl) {
+      simStatusEl.textContent = vm.paused
+        ? '暂停'
+        : isCrashing
+          ? '恢复中'
+          : vm.invulnerability > 0
+            ? '保护中'
+            : '巡航';
+    }
+    if (shotNumberEl) shotNumberEl.textContent = `0${vm.cameraPreset + 1}`;
+    if (cameraLabelEl) cameraLabelEl.textContent = vm.cameraLabel;
+  }
+
+  function dispose() {
+    clearInputs();
+    abort.abort();
+  }
+
+  return {
+    sync,
+    getInputs,
+    clearInputs,
+    setDrawerOpen,
+    isDrawerOpen,
+    dispose
+  };
+}
