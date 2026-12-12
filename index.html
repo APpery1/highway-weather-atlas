@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="theme-color" content="#172825">
+    <link rel="icon" href="data:,">
+    <title>高架环游 · 全天候观测台</title>
+  </head>
+  <body>
+    <canvas id="observatory" aria-label="高架桥全天候三维校准舞台"></canvas>
+    <header class="identity">
+      <div class="station"><i></i> HIGHWAY ATLAS <span>/</span> NO. 01</div>
+      <h1>高架环游<span>全天候观测台</span></h1>
+      <div class="telemetry"><b id="fps">··</b> FPS <span>／</span> <b id="simStatus">巡航</b></div>
+      <label class="speed"><output id="speedValue" for="speed">080</output><span>KM/H</span>
+        <input id="speed" type="range" min="0" max="220" value="80" aria-label="模拟车速" title="模拟车速 [W / S]">
+      </label>
+    </header>
+    <aside class="weather-board" aria-label="天气与画面控制">
+      <div class="board-title"><span>气象台</span><small>ATMOSPHERE</small><b id="weatherIndex">01 / 06</b></div>
+      <div id="presets" class="presets" role="group" aria-label="天气预设"></div>
+      <div class="weather-readout"><span id="weatherDetail"></span><b id="progressValue"></b></div>
+      <div class="track"><i id="progress"></i></div>
+      <div class="tools">
+        <button id="paint" title="切换画意滤波 [P]" aria-pressed="true">画意 <kbd>P</kbd></button>
+        <button id="view" title="切换机位 [V]">视角 <kbd>V</kbd></button>
+        <button id="bolt" title="触发闪电 [L]">闪电 <kbd>L</kbd></button>
+      </div>
+    </aside>
+    <footer><div class="caption"><i></i><span>校准物 <b>01</b></span><strong>翡翠星仪</strong></div>
+      <div class="shot"><span id="cameraLabel"></span><b id="shotNumber">01</b> / 03</div></footer>
+    <div id="fault" role="alert" hidden></div>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

@@ -15,4 +15,4 @@
 ## 标准 Codex 调用命令
 - 模型与推理强度：`-m gpt-6.2-astra -c 'model_reasoning_effort="xhigh"'`
 - 工作目录：`-C "D:\code\高架环游"`
-- 沙箱权限：`-s workspace-write`
+- 沙箱权限：`-s workspace-write`（注意：`codex exec resume` 默认回退为 `read-only`，返工请优先使用独立 `codex exec -s workspace-write` 附精确返工单与 `-i` 截图，或在 `resume` 时显式加 `-c 'sandbox_mode="workspace-write"'`）
