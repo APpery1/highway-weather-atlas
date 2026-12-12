@@ -19,7 +19,6 @@ export function createHUD(actions) {
   const weatherDetail = $('weatherDetail');
   const progressBar = $('progress');
   const progressValue = $('progressValue');
-  const paintBtn = $('paint');
   const viewBtn = $('view');
   const boltBtn = $('bolt');
   const muteBtn = $('mute');
@@ -47,7 +46,6 @@ export function createHUD(actions) {
   const pauseModal = $('pauseModal');
   const modeOptions = pauseModal.querySelectorAll('[data-mode]');
   const cameraOptions = pauseModal.querySelectorAll('[data-camera]');
-  const pausePaint = $('pausePaint');
   const pauseMute = $('pauseMute');
   const pauseRadio = $('pauseRadio');
 
@@ -118,7 +116,6 @@ export function createHUD(actions) {
   });
   for (const btn of modeOptions) on(btn, 'click', () => actions.setMode(btn.dataset.mode));
   for (const btn of cameraOptions) on(btn, 'click', () => actions.setCamera(Number(btn.dataset.camera)));
-  on(pausePaint, 'click', actions.togglePainterly);
   on(pauseMute, 'click', actions.toggleMute);
   on(pauseRadio, 'click', actions.toggleRadio);
   on($('pauseRestart'), 'click', () => {
@@ -146,7 +143,6 @@ export function createHUD(actions) {
   const pausePresets = weatherKeys.map((key, i) => createPreset($('pauseWeather'), key, i));
 
   // Desktop & drawer action bindings
-  on(paintBtn, 'click', () => { gesture(); actions.togglePainterly(); });
   on(viewBtn, 'click', () => { gesture(); actions.cycleCamera(); });
   on(boltBtn, 'click', () => { gesture(); actions.triggerLightning(); });
   on(muteBtn, 'click', () => { gesture(); actions.toggleMute(); });
@@ -280,7 +276,6 @@ export function createHUD(actions) {
     if (e.code === 'KeyA' || e.code === 'ArrowLeft') actions.steer(-1);
     else if (e.code === 'KeyD' || e.code === 'ArrowRight') actions.steer(1);
     else if (/^Digit[1-6]$/.test(e.code)) actions.setWeather(weatherKeys[Number(e.code.slice(-1)) - 1]);
-    else if (e.code === 'KeyP') actions.togglePainterly();
     else if (e.code === 'KeyV') actions.cycleCamera();
     else if (e.code === 'KeyL') actions.triggerLightning();
     else if (e.code === 'KeyM') actions.toggleMode();
@@ -331,10 +326,8 @@ export function createHUD(actions) {
     const soundOn = !vm.audioMuted;
     for (const btn of modeOptions) btn.setAttribute('aria-pressed', String(btn.dataset.mode === vm.gameMode));
     for (const btn of cameraOptions) btn.setAttribute('aria-pressed', String(Number(btn.dataset.camera) === vm.cameraPreset));
-    pausePaint.setAttribute('aria-pressed', String(vm.painterly));
     pauseMute.setAttribute('aria-pressed', String(soundOn));
     pauseRadio.setAttribute('aria-pressed', String(vm.radioEnabled));
-    if (paintBtn) paintBtn.setAttribute('aria-pressed', String(vm.painterly));
     if (muteBtn) muteBtn.setAttribute('aria-pressed', String(soundOn));
     if (radioBtn) radioBtn.setAttribute('aria-pressed', String(vm.radioEnabled));
     if (modeBtn) modeBtn.setAttribute('aria-pressed', String(isChallenge));
@@ -360,6 +353,7 @@ export function createHUD(actions) {
       speedInput.disabled = isCrashing;
       speedInput.max = String(vm.currentMaxSpeed);
       speedInput.value = String(roundedSpeed);
+      speedInput.style.setProperty('--fill', `${100 * roundedSpeed / vm.currentMaxSpeed}%`);
     }
     if (speedValue) {
       speedValue.textContent = String(roundedSpeed).padStart(3, '0');

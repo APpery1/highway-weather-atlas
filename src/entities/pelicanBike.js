@@ -836,6 +836,8 @@ export function createPelicanBike(scene, fxScene, u) {
 
   // Clip-on racing handlebars + grips + gold bar ends + brake levers + mirrors
   const gripTargets = [new T.Object3D(), new T.Object3D()];
+  const standardLevers = new T.Group();
+  cockpit.add(standardLevers);
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? -1 : 1;
     const barCurve = [
@@ -859,8 +861,12 @@ export function createPelicanBike(scene, fxScene, u) {
       [side * 0.27, 0.004, -0.012],
       [side * 0.335, -0.004, 0.025]
     ];
-    addMesh(createTaperedTube(leverCurve, t => lerp(0.007, 0.0045, t), 10, 6), matGold, cockpit);
-    // Exact IK hand anchor on grip center
+    addMesh(createTaperedTube(leverCurve, t => lerp(0.007, 0.0045, t), 10, 6), matGold, standardLevers);
+    // X follows the rubber sleeve; remove the fork rake from the glove's up axis.
+    const axis = new T.Vector3().fromArray(gripCurve[1]).sub(new T.Vector3().fromArray(gripCurve[0])).normalize().multiplyScalar(side);
+    const aft = new T.Vector3().crossVectors(axis, new T.Vector3(0, Math.cos(FORK_RAKE), -Math.sin(FORK_RAKE))).normalize();
+    const up = new T.Vector3().crossVectors(aft, axis);
+    gripTargets[i].quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(axis, up, aft));
     gripTargets[i].position.set(side * 0.285, 0.004, 0.062);
     cockpit.add(gripTargets[i]);
   }
@@ -1166,11 +1172,13 @@ export function createPelicanBike(scene, fxScene, u) {
 
   const riderGroup = new T.Group();
   leanPivot.add(riderGroup);
+  const bodyGroup = new T.Group();
+  riderGroup.add(bodyGroup);
 
   // --- Torso, Plump Feathered Body, Tail Feathers & Deep-Teal Racing Vest ---
   const torsoGroup = new T.Group();
   torsoGroup.position.set(0, 0.83, 0.24);
-  riderGroup.add(torsoGroup);
+  bodyGroup.add(torsoGroup);
 
   // Plump sculpted avian body (cream-white feathers)
   const bodyGeo = createLoftGeometry([
@@ -1252,7 +1260,7 @@ export function createPelicanBike(scene, fxScene, u) {
   neckGeo.setAttribute('position', neckPosAttr);
   neckGeo.setAttribute('normal', neckNormAttr);
   neckGeo.setIndex(neckIndices);
-  const neckMesh = addMesh(neckGeo, matFeatherNeck, riderGroup);
+  const neckMesh = addMesh(neckGeo, matFeatherNeck, bodyGroup);
   neckMesh.frustumCulled = false;
 
   // Precomputed cos/sin table for neck cross-section
@@ -1267,7 +1275,7 @@ export function createPelicanBike(scene, fxScene, u) {
   // --- Iconic Pelican Head, Helmet, Expressive Eyes, Long Bill & Fluttering Throat Pouch ---
   const headGroup = new T.Group();
   headGroup.position.set(0, 1.48, -0.02);
-  riderGroup.add(headGroup);
+  bodyGroup.add(headGroup);
 
   // White feathered cranium & cheeks
   const skullGeo = new T.SphereGeometry(0.112, 20, 16);
@@ -1436,7 +1444,7 @@ export function createPelicanBike(scene, fxScene, u) {
 
   // --- Coral-Red Flowing Silk Scarf (3D Collar + Dual Physics Ribbons, Pre-allocated!) ---
   const scarfCollarGroup = new T.Group();
-  riderGroup.add(scarfCollarGroup);
+  bodyGroup.add(scarfCollarGroup);
   const collarRing = new T.TorusGeometry(0.105, 0.036, 12, 24);
   collarRing.rotateX(Math.PI * 0.5);
   collarRing.scale(1.05, 0.95, 1.18);
@@ -1460,7 +1468,7 @@ export function createPelicanBike(scene, fxScene, u) {
     geo.setAttribute('position', pAttr);
     geo.setAttribute('normal', nAttr);
     geo.setIndex(idx);
-    const mesh = addMesh(geo, matScarf, riderGroup);
+    const mesh = addMesh(geo, matScarf, bodyGroup);
     mesh.frustumCulled = false;
     return {
       mesh, geo, pAttr, nAttr, pos, norm, segs,
@@ -1499,6 +1507,94 @@ export function createPelicanBike(scene, fxScene, u) {
     { x: 0, y: -0.006, z: 0.048, rx: 0.036, ry: 0.034 }
   ], 12);
 
+  // Helmet view: build in sleeve coordinates. The palm turns about X, while the
+  // brake and the two fingers hooked around it pivot together at the perch.
+  function buildGripHand(grip, forearm, side) {
+    const palm = new T.Group(), lever = new T.Group(), wrist = new T.Object3D();
+    const gauntlet = new T.Group();
+    grip.add(palm, lever);
+    forearm.add(gauntlet);
+    grip.visible = gauntlet.visible = false;
+    palm.add(wrist);
+    wrist.position.set(side * .033, .006, .076);
+    const pad = new T.SphereGeometry(1, 16, 10);
+    function cushion(parent, material, x, y, z, rx, ry, rz) {
+      const m = addMesh(pad, material, parent, x, y, z);
+      m.scale.set(rx, ry, rz);
+      return m;
+    }
+
+    // Raised back of the glove and the opposable, under-slung thumb.
+    addMesh(createLoftGeometry([
+      { z: -.018, y: .033, rx: .039, ry: .009 },
+      { z: .003, y: .039, rx: .055, ry: .018 },
+      { z: .023, y: .029, rx: .056, ry: .026 },
+      { z: .041, y: .014, x: side * .009, rx: .052, ry: .035 },
+      { z: .065, y: .007, x: side * .024, rx: .044, ry: .037 },
+      { z: .083, y: .005, x: side * .033, rx: .034, ry: .030 }
+    ]), matVest, palm);
+    addMesh(createTaperedTube([
+      [-side * .022, .015, .046], [-side * .047, .006, .035],
+      [-side * .052, -.022, .027], [-side * .041, -.036, .005], [-side * .031, -.033, -.009]
+    ], t => lerp(.019, .012, t), 16, 12), matHelmet, palm);
+    cushion(palm, matTank, side * .009, .047, .031, .038, .009, .022).rotation.x = .29;
+    for (const s of [-1, 1]) {
+      addMesh(createTaperedTube([
+        [.009 * side + s * .021, .058, .021], [.012 * side + s * .011, .056, .032],
+        [.014 * side, .052, .041]
+      ], () => .0026, 6, 6), matGold, palm);
+    }
+
+    // Perch clamps the inboard end of the rubber. A short dogleg puts the
+    // lever in front of the curled fingers, clear of the throttle's travel.
+    const pivotX = -side * .080;
+    lever.position.set(pivotX, 0, -.055);
+    cushion(grip, matCarbon, pivotX, 0, -.021, .016, .018, .044);
+    addMesh(new T.CylinderGeometry(.009, .009, .039, 8), matGold, grip, pivotX, 0, -.055);
+    addMesh(createTaperedTube([
+      [0, 0, 0], [side * .035, 0, -.011], [side * .084, 0, -.011], [side * .144, .002, -.007]
+    ], t => lerp(.007, .005, t), 16, 10), matGold, lever);
+    cushion(lever, matGold, side * .144, .002, -.007, .009, .009, .009);
+
+    for (let f = 0; f < 4; f++) {
+      const hook = side < 0 && f < 2;
+      const x = side * (f - 1.5) * .025;
+      const path = hook ? [
+        [x, .039, .008], [x, .036, -.022], [x, .020, -.064],
+        [x, .005, -.082], [x, -.012, -.075], [x, -.016, -.065]
+      ] : [
+        [x, .038, .008], [x, .032, -.017], [x, .008, -.033],
+        [x, -.017, -.029], [x, -.032, -.011], [x, -.032, .005]
+      ];
+      const finger = createTaperedTube(path, t => lerp(.013, .010, t), 18, 12);
+      if (hook) finger.translate(-pivotX, 0, .055);
+      addMesh(finger, matHelmet, hook ? lever : palm);
+      cushion(palm, matCarbon, x, .049, -.005, .0125, .010, .019);
+      cushion(palm, matGold, x, .055, -.006, .009, .006, .013);
+    }
+
+    // Layered feather vanes emerging from a flared, double-bound wrist guard.
+    const vane = createLoftGeometry([
+      { z: 0, rx: .004, ry: .003 }, { z: .065, rx: .020, ry: .011 },
+      { z: .113, rx: .017, ry: .012 }, { z: .138, rx: .009, ry: .006 }
+    ], 10);
+    for (let i = -1; i <= 1; i++) {
+      const plume = addMesh(vane, i ? matFeatherBody : matFeatherWing, gauntlet,
+        i * .032, .034 - Math.abs(i) * .009, .152 + Math.abs(i) * .009);
+      plume.rotation.y = -i * .07;
+      plume.rotation.z = -i * .46;
+    }
+    addMesh(createLoftGeometry([
+      { z: .263, rx: .048, ry: .061, y: -.009 }, { z: .280, rx: .050, ry: .060, y: -.008 },
+      { z: .319, rx: .045, ry: .045 }, { z: .346, rx: .039, ry: .039 }
+    ]), matHelmet, gauntlet);
+    for (const z of [.276, .324]) {
+      const binding = addMesh(new T.TorusGeometry(.045, .004, 8, 24), matGold, gauntlet, 0, z < .3 ? -.008 : 0, z);
+      if (z < .3) binding.scale.set(1.1, 1.34, 1);
+    }
+    return { palm, lever, wrist, gauntlet };
+  }
+
   const wings = [];
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? -1 : 1;
@@ -1523,12 +1619,13 @@ export function createPelicanBike(scene, fxScene, u) {
     knuckle.rotation.x = 0.22;
     const cuff = addMesh(new T.TorusGeometry(0.036, 0.007, 6, 14), matGold, gloveGroup, 0, 0, -0.045, false);
     cuff.scale.set(1.05, 0.95, 1);
-    wings.push({ side, upperGroup, forearmGroup, gloveGroup });
+    const hand = buildGripHand(gripTargets[i], forearmGroup, side);
+    wings.push({ side, upperGroup, forearmGroup, gloveGroup, ...hand });
   }
 
   // --- Racing Bent Legs, Gold Knee Armor & Iconic 3-Toed Gold-Armored Webbed Boots ---
   const legsGroup = new T.Group();
-  riderGroup.add(legsGroup);
+  bodyGroup.add(legsGroup);
   const webbedFootGeo = createWebbedFootGeometry();
   const shinGuardGeo = createLoftGeometry([
     { x: 0, y: 0, z: 0, rx: 0.052, ry: 0.054, pitch: Math.PI * 0.5 },
@@ -1575,18 +1672,16 @@ export function createPelicanBike(scene, fxScene, u) {
   }
 
   // Bake static meshes within each rigid articulated sub-group into minimal draw calls & dispose temp geos!
+  const rigidGroups = [
+    leanPivot, steerTurn, cockpit, risers, standardLevers, frontAxleMount, frontWheel, rearWheel,
+    bodyGroup, torsoGroup, tailTuftGroup, headGroup, scarfCollarGroup, ...gripTargets,
+    ...wings.flatMap(w => [w.upperGroup, w.forearmGroup, w.gloveGroup, w.gauntlet, w.palm, w.lever])
+  ];
   const articulatedStops = new Set([
-    steerPivot, steerTurn, cockpit, risers, frontAxleMount, frontWheel, rearWheel,
-    riderGroup, scarfTailLong.mesh, scarfTailShort.mesh,
-    torsoGroup, tailTuftGroup, neckMesh, headGroup, pouchMesh, scarfCollarGroup,
-    ...wings.flatMap(w => [w.upperGroup, w.forearmGroup, w.gloveGroup])
+    ...rigidGroups, steerPivot, riderGroup, scarfTailLong.mesh, scarfTailShort.mesh, neckMesh, pouchMesh
   ]);
   const tempSourceGeos = new Set();
-  for (const grp of [
-    leanPivot, steerTurn, cockpit, risers, frontAxleMount, frontWheel, rearWheel,
-    riderGroup, torsoGroup, tailTuftGroup, headGroup, scarfCollarGroup,
-    ...wings.flatMap(w => [w.upperGroup, w.forearmGroup, w.gloveGroup])
-  ]) {
+  for (const grp of rigidGroups) {
     for (const g of bakeStaticSubtree(grp, articulatedStops)) tempSourceGeos.add(g);
   }
   tempSourceGeos.forEach(g => g.dispose());
@@ -1961,6 +2056,8 @@ void main(){
   let lastSpeed = 0;
   let currentSteer = 0;
   let currentRoll = 0;
+  let firstPerson = false;
+  let brakePull = 0, throttleTwist = 0;
 
   function syncFXMatrices() {
     root.updateMatrixWorld(true);
@@ -2184,15 +2281,22 @@ void main(){
 
   // Real-time 2-bone analytical IK keeping gloved wing-hands 100% locked onto moving handlebar grips!
   function updateWingsIK() {
-    leanPivot.updateMatrixWorld(true);
+    // Refresh the whole chain, including the root after a pose change or recenter.
+    leanPivot.updateWorldMatrix(true, true);
     invLeanMat.copy(leanPivot.matrixWorld).invert();
 
     for (let i = 0; i < 2; i++) {
       const w = wings[i];
-      // Shoulder in leanPivot space
-      tmpShoulder.copy(shoulderLocals[i]).applyMatrix4(torsoGroup.matrix);
-      // Grip target from steerTurn into leanPivot space
-      tmpHand.setFromMatrixPosition(gripTargets[i].matrixWorld).applyMatrix4(invLeanMat);
+      if (firstPerson) {
+        tmpShoulder.set(w.side * .29, 1.20 - .035 * tuck, .195);
+        tmpHand.setFromMatrixPosition(w.wrist.matrixWorld);
+        tmpPole.set(w.side * .64, -.83, .14);
+      } else {
+        tmpShoulder.copy(shoulderLocals[i]).applyMatrix4(torsoGroup.matrix);
+        tmpHand.setFromMatrixPosition(gripTargets[i].matrixWorld);
+        tmpPole.set(w.side * .88, -.45, .14);
+      }
+      tmpHand.applyMatrix4(invLeanMat);
 
       tmpDiff.subVectors(tmpHand, tmpShoulder);
       const rawDist = tmpDiff.length();
@@ -2201,7 +2305,7 @@ void main(){
       else tmpDir.set(0, 0, -1);
 
       // Sportbike elbow-out & slightly downward pole vector
-      tmpPole.set(w.side * 0.88, -0.45, 0.14).normalize();
+      tmpPole.normalize();
       tmpOrtho.copy(tmpPole).addScaledVector(tmpDir, -tmpPole.dot(tmpDir));
       if (tmpOrtho.lengthSq() < 1e-6) tmpOrtho.set(w.side, 0, 0);
       else tmpOrtho.normalize();
@@ -2222,9 +2326,12 @@ void main(){
       tmpMat.lookAt(tmpHand, tmpElbow, Y_AXIS);
       w.forearmGroup.quaternion.setFromRotationMatrix(tmpMat);
 
-      // Lock moto glove right onto handlebar grip oriented along forearm
-      w.gloveGroup.position.copy(tmpHand);
-      w.gloveGroup.quaternion.copy(w.forearmGroup.quaternion);
+      if (firstPerson) {
+        w.forearmGroup.scale.z = tmpElbow.distanceTo(tmpHand) / WING_L2;
+      } else {
+        w.gloveGroup.position.copy(tmpHand);
+        w.gloveGroup.quaternion.copy(w.forearmGroup.quaternion);
+      }
     }
   }
 
@@ -2642,12 +2749,22 @@ void main(){
 
   function setVisible(visible) {
     root.visible = fxGround.visible = fxBody.visible = visible;
-    fxHead.visible = visible && riderGroup.visible;
+    fxHead.visible = visible && !firstPerson;
   }
 
   function setFirstPerson(enabled) {
-    riderGroup.visible = !enabled;
+    firstPerson = !!enabled;
+    bodyGroup.visible = standardLevers.visible = !enabled;
     fxHead.visible = root.visible && !enabled;
+    for (let i = 0; i < wings.length; i++) {
+      const w = wings[i];
+      w.gloveGroup.visible = !enabled;
+      w.gauntlet.visible = gripTargets[i].visible = firstPerson;
+      w.forearmGroup.scale.z = 1;
+      // Use the exact sleeve midpoint in close-up and the original IK mark outside.
+      if (enabled) gripTargets[i].position.set(w.side * .280, .003, .059);
+      else gripTargets[i].position.set(w.side * .285, .004, .062);
+    }
     // The first two ribbons trail the helmet; the remaining four belong to the bike.
     const start = enabled ? 2 * STREAK_SEGS * 6 : 0;
     streakGeo.setDrawRange(start, streakIdx.length - start);
@@ -2655,6 +2772,8 @@ void main(){
     // Lift the clip-ons clear of the tank without moving the steering axis or wheel.
     if (enabled) cockpit.position.set(0, .14, -.06);
     else cockpit.position.set(0, 0, 0);
+    updateWingsIK();
+    syncFXMatrices();
   }
 
   function setPose(pos, tangent, right, up, roll = 0, steerAngle = 0) {
@@ -2673,7 +2792,7 @@ void main(){
     syncFXMatrices();
   }
 
-  function update(dt, time, speedKmh, laneVelocity = 0, braking = false, weatherState = null) {
+  function update(dt, time, speedKmh, laneVelocity = 0, braking = false, weatherState = null, throttling = false) {
     const safeDt = Math.max(0, Number.isFinite(dt) ? dt : 0);
     const safeSpeed = clamp(Number.isFinite(speedKmh) ? speedKmh : 0, 0, 350);
     const safeLat = Number.isFinite(laneVelocity) ? laneVelocity : 0;
@@ -2722,7 +2841,14 @@ void main(){
       0.88, 0.062, 1.85, safeSpeed, smoothLaneVel, windVal, 0.28, tuck, 0.055, -0.88
     );
 
-    // 5. Re-lock 2-bone IK wings onto handlebar grips after torso tuck
+    // 5. Articulate the controls before solving to the moving wrist sockets.
+    if (safeDt > 0) {
+      const response = 1 - Math.exp(-18 * safeDt);
+      brakePull = lerp(brakePull, braking ? .145 : 0, response);
+      throttleTwist = lerp(throttleTwist, throttling && !braking ? .19 : 0, response);
+      wings[0].lever.rotation.y = brakePull;
+      wings[1].palm.rotation.x = throttleTwist;
+    }
     updateWingsIK();
 
     // 6. Smart headlights, dual ghostfire flames, airflow streaks, wet/snow wake & sparks

@@ -11,7 +11,7 @@ const stylize = head + `
 uniform sampler2D tAux,tSceneDepth;
 uniform mat4 uInvProj,uProj,uView;
 uniform vec2 uClip;
-uniform float uTime,uFlash,uPainterlyEnabled;
+uniform float uTime,uFlash;
 uniform vec3 uRim;
 float zAt(vec2 q){
   return uClip.x*uClip.y/(uClip.y-textureLod(tSceneDepth,q,0.0).r*(uClip.y-uClip.x));
@@ -54,26 +54,6 @@ vec3 reflection(vec3 p,vec3 n){
   }
   return fres*(mirror+uFlash*vec3(.13,.17,.25));
 }
-vec3 brush(vec3 center,float depth){
-  vec2 stride=uPixel*vec2(1.08,.90)*mix(1.35,4.8,smoothstep(5.,92.,depth));
-  vec3 total=.00001*center; float weights=.00001;
-  for(int quadrant=0;quadrant<4;quadrant++){
-    vec2 direction=vec2((quadrant%2)*2-1,(quadrant/2)*2-1);
-    vec3 sum=center, square=center*center; float count=1.;
-    for(int y=0;y<3;y++)for(int x=0;x<3;x++){
-      if(x+y==0)continue;
-      vec2 uv=vUv+direction*vec2(x,y)*stride;
-      if(textureLod(tAux,uv,0.0).b>.5)continue;
-      vec3 c=textureLod(tInput,uv,0.0).rgb;
-      sum+=c; square+=c*c; count++;
-    }
-    vec3 mean=sum/count;
-    float variance=dot(max(square/count-mean*mean,vec3(0.)),vec3(.25,.57,.18));
-    float weight=(count/9.)/(1.+90.*variance);
-    total+=weight*weight*mean;weights+=weight*weight;
-  }
-  return total/weights;
-}
 void main(){
   vec4 a=textureLod(tAux,vUv,0.0); float d=zAt(vUv);
   vec3 base=textureLod(tInput,vUv,0.0).rgb, c=base;
@@ -82,7 +62,6 @@ void main(){
   vec3 plane=cross(dFdx(p),dFdy(p));
   plane*=inversesqrt(max(dot(plane,plane),1e-16));
   if(a.g>.02)c+=a.g*reflection(p,dot(plane,up)>.94?plane:up);
-  if(uPainterlyEnabled>.5 && a.b<.5)c+=.91*(brush(base,d)-base);
   vec3 pigment=base; float edge=0., closest=d;
   const vec2 axis[4]=vec2[4](vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1));
   for(int k=0;k<4;k++){
@@ -262,7 +241,7 @@ export function createPipeline(renderer,u){
   u.tSceneDepth.value=mrt.depthTexture;u.tShadow.value=shadow.depthTexture;
   const p={...u,tInput:uniform(null),tAux:uniform(aux),tDetail:uniform(null),tBloom:uniform(up[0].texture),
     uProj:uniform(new T.Matrix4()),uView:uniform(new T.Matrix4()),uInvProj:uniform(new T.Matrix4()),
-    uPainterlyEnabled:uniform(1),uExtract:uniform(0),uRainLens:u.uRain,uPixel:uniform(new T.Vector2())};
+    uPainterlyEnabled:uniform(0),uExtract:uniform(0),uRainLens:u.uRain,uPixel:uniform(new T.Vector2())};
   const materials=[stylize,downsample,tent,composite,fxaa].map(src=>raw(screenVertex,src,p,{depthTest:false,depthWrite:false}));
   const quad=new T.Mesh(screenTriangle(),materials[0]),screen=new T.Scene(), ortho=new T.Camera();
   quad.frustumCulled=false;screen.add(quad);renderer.autoClear=false;renderer.info.autoReset=false;
@@ -282,7 +261,6 @@ export function createPipeline(renderer,u){
     if(!complete)throw new Error('主 MRT 帧缓冲不完整');
   }
   return {resize,get mrtActive(){return complete;},rt0Type:hdr?'RGBA16F':'RGBA8',
-    setPainterly(on){p.uPainterlyEnabled.value=+on;},
     render(scene,fx,camera,focusPos=zero){
       renderer.info.reset();
       if(!shadowReady || u.uDay.value>.001){

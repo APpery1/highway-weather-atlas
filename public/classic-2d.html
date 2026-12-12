@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-  <meta name="theme-color" content="#101a22">
+  <meta name="theme-color" content="#fff7ef">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -2282,7 +2282,9 @@
 </script>
 <!-- Highway Atlas: standalone pause menu -->
 <style>
-#classicMenu{color:#f5ce90;border-color:#f5ce9080;white-space:nowrap;font-size:14px}
+#classicMenu{background:rgba(255,252,248,.94);color:#d9530b;border-color:#f26a1b;font-weight:700;white-space:nowrap;font-size:14px;box-shadow:0 3px 12px rgba(242,106,27,.24);transition:background-color .14s ease,color .14s ease,border-color .14s ease}
+@media(hover:hover){#classicMenu:hover{background:#f26a1b;color:#ffffff;border-color:#d9530b}}
+#classicMenu:focus-visible{outline:2px solid #f26a1b;outline-offset:3px}
 @media(max-width:490px){
   #classicMenu span{display:none}
   .mobile-hud .hud-actions{gap:4px;min-width:0}
@@ -2295,42 +2297,46 @@
   .mobile-hud #mobile-speed{font-size:34px}
 }
 .atlas-panel{
-  --atlas-line:#b0dcc83b;--atlas-mint:#a6f3d2;--atlas-gold:#f5ce90;
+  color-scheme:light;
+  --atlas-orange:#f26a1b;--atlas-orange-bright:#ff7c2e;--atlas-orange-deep:#d9530b;
+  --atlas-line:rgba(240,108,28,.2);--atlas-ink:#1e2329;--atlas-muted:#5c636b;
   --inset-x:max(12px,env(safe-area-inset-left),env(safe-area-inset-right));
   --inset-y:max(12px,env(safe-area-inset-top),env(safe-area-inset-bottom));
   width:548px;max-width:calc(100vw - 2 * var(--inset-x));max-height:calc(100dvh - 2 * var(--inset-y));
-  margin:auto;padding:24px 26px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#8ab5a9 transparent;
-  background:linear-gradient(135deg,#153938f5,#102727ef 58%,#102123f7);color:#faf8ed;
-  border:1px solid #a9d4c65e;border-top:2px solid var(--atlas-gold);border-radius:8px;
-  box-shadow:0 24px 80px #041616a6,inset 0 1px #fff2;backdrop-filter:blur(20px);
+  margin:auto;padding:24px 26px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgba(242,106,27,.45) transparent;
+  background:linear-gradient(160deg,rgba(255,253,250,.96),rgba(255,247,238,.95));color:var(--atlas-ink);
+  border:1px solid rgba(240,108,28,.3);border-top:3px solid var(--atlas-orange);border-radius:10px;
+  box-shadow:0 24px 68px rgba(34,20,10,.26),inset 0 1px 0 rgba(255,255,255,.92);-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);
   font:14px/1.4 'Microsoft YaHei UI','PingFang SC',system-ui,sans-serif;
 }
-.atlas-panel::backdrop{background:#05171a8f;backdrop-filter:blur(6px)}
+.atlas-panel::backdrop{background:rgba(24,16,10,.48);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 .atlas-heading{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}
-.atlas-heading small{display:flex;align-items:center;gap:8px;font:700 11px Consolas,monospace;color:var(--atlas-gold)}
+.atlas-heading small{display:flex;align-items:center;gap:8px;font:700 11px Consolas,monospace;color:var(--atlas-orange);letter-spacing:.04em}
 .atlas-heading small::before{content:'';width:25px;height:10px;background:repeating-linear-gradient(116deg,currentColor 0 3px,transparent 3px 6px)}
-.atlas-heading h2{font-size:23px;margin:5px 0 0;line-height:1.25}
+.atlas-heading h2{font-size:23px;margin:5px 0 0;line-height:1.25;color:var(--atlas-ink)}
 .atlas-panel fieldset,.atlas-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;border:0;min-width:0;margin:18px 0 0;padding:0}
-.atlas-panel legend{padding:0;margin-bottom:7px;font-size:12px;color:#bad1c8;font-weight:600}
+.atlas-panel legend{padding:0;margin-bottom:7px;font-size:12px;color:var(--atlas-muted);font-weight:700;letter-spacing:.02em}
 .atlas-panel button,.atlas-actions a{
-  display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:40px;padding:8px 4px;
-  border:1px solid var(--atlas-line);border-radius:4px;background:#d0eed309;color:#e8f3ed;
-  font:inherit;font-size:13px;text-decoration:none;text-align:center;touch-action:manipulation;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:40px;padding:8px 6px;
+  border:1px solid rgba(240,108,28,.24);border-radius:6px;background:rgba(255,255,255,.84);color:var(--atlas-ink);
+  font:inherit;font-size:13px;font-weight:500;text-decoration:none;text-align:center;touch-action:manipulation;cursor:pointer;
+  transition:border-color .14s ease,background-color .14s ease,color .14s ease,box-shadow .14s ease;
 }
-.atlas-panel :is(button,a):focus-visible{outline:2px solid var(--atlas-gold);outline-offset:2px}
-.atlas-panel button[aria-pressed=true]{color:var(--atlas-mint);border-color:#8ad4b8;background:#70dfb624;font-weight:700}
-.atlas-panel .atlas-resume{min-height:45px;padding-inline:19px;gap:12px;background:var(--atlas-mint);border-color:transparent;color:#12392f;font-weight:700;font-size:15px}
+.atlas-panel :is(button,a):focus-visible{outline:2px solid var(--atlas-orange-deep);outline-offset:2px}
+.atlas-panel button[aria-pressed=true]{color:var(--atlas-orange-deep);border-color:var(--atlas-orange);background:rgba(242,106,27,.13);font-weight:700;box-shadow:inset 0 0 0 1px rgba(242,106,27,.22)}
+.atlas-panel .atlas-resume{min-height:45px;padding-inline:19px;gap:12px;background:var(--atlas-orange);border-color:transparent;color:#ffffff;font-weight:700;font-size:15px;box-shadow:0 6px 18px rgba(242,106,27,.34)}
 .atlas-resume::before{content:'';border:6px solid transparent;border-left:9px solid currentColor;border-right:0}
-.atlas-resume kbd{font:700 11px Consolas,monospace;opacity:.8;border:1px solid #16483477;padding:2px 4px;border-radius:3px;margin:0}
+.atlas-resume kbd{font:700 11px Consolas,monospace;opacity:.92;border:1px solid rgba(255,255,255,.55);background:rgba(255,255,255,.16);padding:2px 5px;border-radius:3px;margin:0}
 .atlas-panel .atlas-weather{grid-template-columns:repeat(3,minmax(0,1fr))}
-.atlas-weather i{width:7px;height:7px;border-radius:50%;background:var(--swatch);box-shadow:0 0 0 1px #ffffff40}
+.atlas-weather i{width:7px;height:7px;border-radius:50%;background:var(--swatch);box-shadow:0 0 0 1px rgba(30,35,41,.22)}
 .atlas-actions{grid-template-columns:2fr 3fr;border-top:1px solid var(--atlas-line);padding-top:18px;margin-top:22px}
-.atlas-actions a{flex-direction:column;gap:2px;color:var(--atlas-gold);border-color:#e9bf7fbd;background:#eab56a12;font-weight:700}
-.atlas-actions small,.atlas-modes small{font-size:11px;font-weight:400;opacity:.85}
+.atlas-actions a{flex-direction:column;gap:2px;color:var(--atlas-orange-deep);border:1.5px solid var(--atlas-orange);background:rgba(242,106,27,.08);font-weight:700}
+.atlas-actions small,.atlas-modes small{font-size:11px;font-weight:400;opacity:.78}
 @media(hover:hover){
-  .atlas-panel button:hover{border-color:var(--atlas-mint);background:#85dcb731}
-  .atlas-panel .atlas-resume:hover{background:#ceffe8}
-  .atlas-actions a:hover{background:#edbf792e;border-color:var(--atlas-gold)}
+  .atlas-panel button:hover{border-color:var(--atlas-orange);background:rgba(242,106,27,.1);color:var(--atlas-orange-deep)}
+  .atlas-panel button[aria-pressed=true]:hover{background:rgba(242,106,27,.18)}
+  .atlas-panel .atlas-resume:hover{background:var(--atlas-orange-bright);border-color:transparent;color:#ffffff;box-shadow:0 8px 22px rgba(242,106,27,.42)}
+  .atlas-actions a:hover{background:var(--atlas-orange);border-color:var(--atlas-orange-deep);color:#ffffff}
 }
 @media(max-width:500px),(max-height:570px){
   .atlas-panel{padding:16px}
@@ -2361,7 +2367,7 @@
   </fieldset>
   <div class="atlas-actions">
     <button id="classicRestart" type="button">重新开始</button>
-    <a href="./">切换到 3D 重制版<small>3D 高架环游 · WebGL2</small></a>
+    <a href="./">切换到 3D</a>
   </div>
 </dialog>
 <script>

@@ -45,11 +45,11 @@ function validate(key) {
 }
 
 export function createWeatherMachine() {
-  const s = { ...weatherPresets.thunder, weatherKey: 'thunder', transitioning: false,
+  const s = { ...weatherPresets.sunny, weatherKey: 'sunny', transitioning: false,
     transitionProgress: 1, sunsetAmount: 0 };
   const state = Object.freeze(Object.defineProperties({}, Object.fromEntries(
     Object.keys(s).map(k => [k, { enumerable: true, get: () => s[k] }]))));
-  let origin = { ...s }, target = weatherPresets.thunder, duration = 1, arc = 0;
+  let origin = { ...s }, target = weatherPresets[s.weatherKey], duration = 1, arc = 0;
   function begin(from, to) {
     const sun = from === 'sunny' || to === 'sunny';
     duration = sun ? 6.5 : from === 'blizzard' || to === 'blizzard' ? 6 : 4.6;

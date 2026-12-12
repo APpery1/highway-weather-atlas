@@ -52,7 +52,8 @@ function boot() {
   ];
   const themeNames = { open: '观景高架', cableBridge: '云江斜拉桥', barrier: '弧形声屏障' };
 
-  let painterly = true, preset = 0, speed = 90, paused = false, tabHidden = false, time = 0, yaw = 0, pitch = 0, fps = 0;
+  const painterly = false;
+  let preset = 0, speed = 90, paused = false, tabHidden = false, time = 0, yaw = 0, pitch = 0, fps = 0;
   let distanceS = 0, lane = 1, targetLane = 1, laneVelocity = 0, lean = 0, steer = 0, braking = false, throttling = false, shotSide = 1;
   let previousS = distanceS, previousLane = lane, previousLean = lean, previousSteer = steer;
   let jointTime = -Infinity;
@@ -86,7 +87,6 @@ function boot() {
     weatherDescription: s.description,
     transitioning: s.transitioning,
     transitionProgress: s.transitionProgress,
-    painterly,
     gameMode,
     crashing,
     crashRemaining: 0,
@@ -122,7 +122,7 @@ function boot() {
   }
 
   function setWeather(key, instant = false) { machine.setWeather(key, instant); dirty = true; }
-  function setPainterly(enabled) { painterly = !!enabled; pipeline.setPainterly(painterly); dirty = true; }
+  function setPainterly() { /* Legacy debug calls no longer change the render path. */ }
   function isAtCurrentCap() {
     return !crashing && speed >= currentMaxSpeed - 1;
   }
@@ -240,10 +240,13 @@ function boot() {
       }
     }
     let bank;
+    let fov = T.MathUtils.lerp(shot.fov, shot.maxFov, rush) + (shot.odFov - shot.maxFov) * Math.max(od, fovRelease) + 1.65 * kick;
     if (shot.firstPerson) {
-      // The helmet translates with the full lean around the tire patch; the horizon follows only partway.
-      const height = 1.38 - .025 * rush - .012 * od + vibration * .36;
-      const back = .16 - .07 * rush - .035 * od - .012 * kick;
+      // Reserve horizontal space for both hands in portrait without stretching the projection.
+      const narrow = clamp((1 / camera.aspect - 1.05) / 1.12, 0, 1);
+      const height = 1.315 + .17 * narrow - .018 * rush + vibration * .36;
+      const back = .23 + .19 * narrow - .068 * rush - .027 * od - .012 * kick;
+      fov += narrow * (27 - 10 * rush - 5 * od);
       camera.position.copy(pos).addScaledVector(up, height * Math.cos(roll))
         .addScaledVector(right, -height * Math.sin(roll)).addScaledVector(tangent, -back);
       focus.copy(camera.position).addScaledVector(tangent, 22).addScaledVector(up, -.84 * (1 - rush));
@@ -264,7 +267,7 @@ function boot() {
     camera.position.add(explosion.getCameraShake());
     camera.rotateY(yaw); camera.rotateX(-pitch);
     camera.rotateZ(bank);
-    camera.fov = T.MathUtils.lerp(shot.fov, shot.maxFov, rush) + (shot.odFov - shot.maxFov) * Math.max(od, fovRelease) + 1.65 * kick;
+    camera.fov = fov;
     camera.updateProjectionMatrix();
   }
   function setCamera(index) {
@@ -303,7 +306,6 @@ function boot() {
   const hud = createHUD({
     onUserGesture() { sound.unlock(); dirty = true; },
     setWeather(key) { setWeather(key); },
-    togglePainterly() { setPainterly(!painterly); },
     cycleCamera() { setCamera((preset + 1) % shots.length); },
     setCamera,
     setMode,
@@ -331,7 +333,6 @@ function boot() {
     hudView.weatherDescription = s.description;
     hudView.transitioning = s.transitioning;
     hudView.transitionProgress = s.transitionProgress;
-    hudView.painterly = painterly;
     hudView.gameMode = gameMode;
     hudView.crashing = crashing;
     hudView.crashRemaining = Math.max(0, CRASH_TIME - crashElapsed);
@@ -519,7 +520,7 @@ function boot() {
     }
     prevFlash = currFlash;
 
-    bike.update(stepSize, time, speed, laneVelocity, braking, s);
+    bike.update(stepSize, time, speed, laneVelocity, braking, s, throttling);
     syncAudioFrame();
     sound.update(stepSize, audioFrame);
     ticked = true;
@@ -545,7 +546,7 @@ function boot() {
     if (flashLevel !== light) { flashLevel = light; flash.style.opacity = String(light); }
     syncWeather(u, s, time, speed, overdrivePulse);
     if (!ticked) {
-      bike.update(0, time, speed, laneVelocity, braking, s);
+      bike.update(0, time, speed, laneVelocity, braking, s, throttling);
       syncAudioFrame();
       sound.update(0, audioFrame);
     }
