@@ -58,8 +58,11 @@ function boot() {
   let previousS = distanceS, previousLane = lane, previousLean = lean, previousSteer = steer;
   let jointTime = -Infinity;
   let gameMode = 'casual', crashing = false, crashElapsed = 0, invulnerability = 0, culprit = 0;
+  let challengeGameOver = false, settlementDelay = 0, settlementOpen = false;
   let collisionCount = 0, nearMissCount = 0, combo = 0, bestCombo = 0, comboUntil = 0;
-  let score = 0, bestScore = 0, extremeDodgeCount = 0, lastDodgeGrade = '';
+  let score = 0, bestScore = 0, previousBestScore = 0, finalScore = 0, isNewBest = false;
+  let cruiseScore = 0, dodgeScore = 0, nearMissScore = 0, runPeakSpeed = speed, runPeakOverdrive = 0;
+  let extremeDodgeCount = 0, lastDodgeGrade = '';
   let overdriveStacks = 0, overdrivePulse = 0, currentMaxSpeed = BASE_MAX_SPEED, accelMultiplier = 1;
   let eventGrade = '', fovRelease = 0;
   const pendingDodge = { serial: 0, ttc: 0, gap: 0, wasAtCap: false, speedAtStart: 0, expiresAt: 0 };
@@ -89,6 +92,8 @@ function boot() {
     transitionProgress: s.transitionProgress,
     gameMode,
     crashing,
+    challengeGameOver,
+    settlementOpen,
     crashRemaining: 0,
     invulnerability,
     paused,
@@ -99,7 +104,12 @@ function boot() {
     targetLane,
     nearMissCount,
     combo,
-    score, bestScore, overdriveStacks, currentMaxSpeed, isAtCurrentCap: false, eventGrade,
+    bestCombo,
+    score, bestScore, finalScore, isNewBest,
+    cruiseScore, dodgeScore, nearMissScore,
+    peakSpeed: runPeakSpeed, peakOverdrive: runPeakOverdrive,
+    extremeDodgeCount,
+    overdriveStacks, currentMaxSpeed, isAtCurrentCap: false, eventGrade,
     eventText,
     eventActive: false,
     fps,
@@ -115,7 +125,7 @@ function boot() {
     audioFrame.distanceS = distanceS;
     audioFrame.throttle = throttling;
     audioFrame.braking = braking;
-    audioFrame.crashing = crashing;
+    audioFrame.crashing = crashing || challengeGameOver;
     audioFrame.sectionTheme = track.zone;
     audioFrame.weather = s;
     audioFrame.cameraPreset = preset;
@@ -124,13 +134,14 @@ function boot() {
   function setWeather(key, instant = false) { machine.setWeather(key, instant); dirty = true; }
   function setPainterly() { /* Legacy debug calls no longer change the render path. */ }
   function isAtCurrentCap() {
-    return !crashing && speed >= currentMaxSpeed - 1;
+    return !crashing && !challengeGameOver && speed >= currentMaxSpeed - 1;
   }
   function applyStacks(stacks) {
     overdriveStacks = clamp(Math.trunc(stacks), 0, MAX_OVERDRIVE_STACKS);
     currentMaxSpeed = BASE_MAX_SPEED + overdriveStacks * OVERDRIVE_STEP_KMH;
     accelMultiplier = 1 + overdriveStacks * OVERDRIVE_ACCEL_STEP;
     speed = Math.min(speed, currentMaxSpeed);
+    if (!crashing && !challengeGameOver) runPeakOverdrive = Math.max(runPeakOverdrive, overdriveStacks);
     dirty = true;
   }
   function clearOverdrive() {
@@ -140,11 +151,17 @@ function boot() {
   }
   function clearScore() {
     clearOverdrive();
-    score = extremeDodgeCount = 0;
+    score = cruiseScore = dodgeScore = nearMissScore = extremeDodgeCount = finalScore = 0;
+    isNewBest = false;
+    runPeakSpeed = speed;
+    runPeakOverdrive = 0;
     lastDodgeGrade = '';
   }
   function setSpeed(kmh) {
-    if (!crashing && Number.isFinite(kmh)) speed = clamp(kmh, 0, currentMaxSpeed);
+    if (!crashing && !challengeGameOver && Number.isFinite(kmh)) {
+      speed = clamp(kmh, 0, currentMaxSpeed);
+      runPeakSpeed = Math.max(runPeakSpeed, speed);
+    }
     syncAudioFrame();
     sound.update(0, audioFrame);
     dirty = true;
@@ -154,7 +171,15 @@ function boot() {
   }
   function setMode(mode) {
     if (mode === gameMode) return;
-    traffic.reset(mode, distanceS); gameMode = mode;
+    const wasEnded = challengeGameOver || settlementOpen || crashing;
+    gameMode = mode;
+    if (wasEnded) {
+      resetRun();
+      notify(mode === 'casual' ? '休闲模式 · 自由巡航' : '挑战模式 · 高速穿插');
+      return;
+    }
+    previousBestScore = bestScore;
+    traffic.reset(mode, distanceS);
     // Apply the hard cap immediately, ease the extra angle out over a few frames.
     fovRelease = T.MathUtils.smoothstep(speed, BASE_MAX_SPEED, 350);
     clearScore();
@@ -178,13 +203,16 @@ function boot() {
   }
   function resetRun() {
     jointTime = -Infinity;
-    clearScore(); fovRelease = 0;
+    previousBestScore = bestScore;
+    challengeGameOver = false; settlementDelay = 0; settlementOpen = false;
     hud.clearInputs(); braking = throttling = crashing = false; explosion.reset();
     crashElapsed = invulnerability = culprit = collisionCount = nearMissCount = combo = bestCombo = comboUntil = 0;
     distanceS = laneVelocity = lean = steer = accumulator = 0; lane = targetLane = shotSide = 1; speed = 90;
+    clearScore(); fovRelease = 0;
     traffic.reset(gameMode, distanceS); resetInterpolation(); syncTrack();
     syncAudioFrame(); sound.update(0, audioFrame);
     notify('重新出发');
+    syncHud();
   }
   function syncTrack() {
     const { pos, tangent, right } = sampleLane(distanceS, lane, 0, track);
@@ -212,7 +240,7 @@ function boot() {
   }
   function setLane(index, instant = true) {
     if (!Number.isFinite(index)) throw new RangeError('Invalid lane');
-    if (crashing) return;
+    if (crashing || challengeGameOver) return;
     const nextLane = clamp(Math.round(index), 0, LANE_COUNT - 1);
     if (!instant && nextLane !== targetLane) {
       captureDodge();
@@ -339,6 +367,8 @@ function boot() {
     hudView.transitionProgress = s.transitionProgress;
     hudView.gameMode = gameMode;
     hudView.crashing = crashing;
+    hudView.challengeGameOver = challengeGameOver;
+    hudView.settlementOpen = settlementOpen;
     hudView.crashRemaining = Math.max(0, CRASH_TIME - crashElapsed);
     hudView.invulnerability = invulnerability;
     hudView.paused = paused;
@@ -349,8 +379,17 @@ function boot() {
     hudView.targetLane = targetLane;
     hudView.nearMissCount = nearMissCount;
     hudView.combo = combo;
+    hudView.bestCombo = bestCombo;
     hudView.score = Math.round(score);
     hudView.bestScore = bestScore;
+    hudView.finalScore = finalScore;
+    hudView.isNewBest = isNewBest;
+    hudView.cruiseScore = Math.round(cruiseScore);
+    hudView.dodgeScore = Math.round(dodgeScore);
+    hudView.nearMissScore = Math.round(nearMissScore);
+    hudView.peakSpeed = runPeakSpeed;
+    hudView.peakOverdrive = runPeakOverdrive;
+    hudView.extremeDodgeCount = extremeDodgeCount;
     hudView.overdriveStacks = overdriveStacks;
     hudView.currentMaxSpeed = currentMaxSpeed;
     hudView.isAtCurrentCap = isAtCurrentCap();
@@ -364,11 +403,13 @@ function boot() {
   }
 
   function drive() {
+    if (crashing || challengeGameOver) return;
     const inputs = hud.getInputs();
     throttling = inputs.throttle;
     braking = inputs.brake;
     const wasArmed = isAtCurrentCap(), wasOD = speed > BASE_MAX_SPEED;
     speed = clamp(speed + stepSize * (braking ? -42 : throttling ? 28 * accelMultiplier : 0), 0, currentMaxSpeed);
+    runPeakSpeed = Math.max(runPeakSpeed, speed);
     if (wasArmed !== isAtCurrentCap() || wasOD !== (speed > BASE_MAX_SPEED)) dirty = true;
     distanceS += speed * stepSize / 3.6;
     // Timestamp the actual crossing within this fixed tick, not the next rendered frame.
@@ -420,10 +461,15 @@ function boot() {
       const extreme = p.wasAtCap && tight;
       const close = p.ttc <= .68 || p.gap <= 18;
       if (!close && p.ttc > 1.15 && p.gap > 32) return;
-      const speedMult = Math.max(1, p.speedAtStart / 110);
-      const comboMult = 1 + Math.min(combo, 12) * .15;
-      const pts = Math.round((extreme ? 1500 : close ? 560 : 220) * speedMult * comboMult);
-      if (challenge) score += pts;
+      const speedMult = Math.pow(Math.max(1, p.speedAtStart / 100), 1.35);
+      const comboMult = 1 + Math.min(combo, 15) * .18;
+      const basePts = extreme ? (1600 + 180 * (overdriveStacks + 1)) : close ? 620 : 240;
+      const pts = Math.round(basePts * speedMult * comboMult);
+      if (challenge) {
+        dodgeScore += pts;
+        score += pts;
+        bestScore = Math.max(bestScore, Math.round(score));
+      }
       if (close) {
         combo++; comboUntil = time + 4.8;
         bestCombo = Math.max(bestCombo, combo);
@@ -459,7 +505,17 @@ function boot() {
         if (!sweptOverlap(v.prevS - previousS, v.s - distanceS, v.prevLane - previousLane, v.lane - lane,
           1.15 + v.spec.length * .5, .26 + .33)) continue;
         culprit = v.serial; crashing = true; crashElapsed = 0; collisionCount++;
+        runPeakSpeed = Math.max(runPeakSpeed, speed);
+        runPeakOverdrive = Math.max(runPeakOverdrive, overdriveStacks);
         hud.clearInputs(); braking = throttling = false; speed = laneVelocity = lean = steer = fovRelease = 0;
+        if (gameMode === 'challenge') {
+          finalScore = Math.round(score);
+          isNewBest = finalScore > previousBestScore && finalScore > 0;
+          bestScore = Math.max(bestScore, finalScore);
+          challengeGameOver = true;
+          settlementDelay = 0.72;
+          settlementOpen = false;
+        }
         clearOverdrive();
         resetInterpolation();
         explosion.trigger(track.pos, track.right, track.up, track.tangent);
@@ -476,15 +532,26 @@ function boot() {
       const separation = Math.abs(lane - v.lane);
       if (separation < .60 || separation > 1.38) continue;
       v.passed = true; nearMissCount++; combo++; comboUntil = Math.max(comboUntil, time + 4.2);
-      if (gameMode === 'challenge') score += Math.round(220 * combo * Math.max(1, speed / 120));
+      if (gameMode === 'challenge') {
+        const nmPts = Math.round(260 * (1 + combo * .28) * Math.pow(Math.max(1, speed / 110), 1.25));
+        nearMissScore += nmPts;
+        score += nmPts;
+      }
       bestCombo = Math.max(bestCombo, combo);
       const relSpeedKmh = Math.max(0, speed - v.v * 3.6);
       sound.playNearMiss(relSpeedKmh, combo);
       if (!eventGrade || time >= eventUntil) notify(`擦肩超车 ×${combo} · 差速 +${Math.round(relSpeedKmh)} KM/H`, 1.28);
       dirty = true;
     }
-    if (gameMode === 'challenge') {
-      score += stepSize * speed * (1 + overdriveStacks * .14) * .45;
+    if (gameMode === 'challenge' && !crashing && !challengeGameOver) {
+      if (speed >= 70) {
+        const vFactor = Math.pow((speed - 50) / 100, 1.75);
+        const odFactor = 1 + overdriveStacks * .24;
+        const cFactor = 1 + Math.min(combo, 15) * .08;
+        const dc = stepSize * 46 * vFactor * odFactor * cFactor;
+        cruiseScore += dc;
+        score += dc;
+      }
       bestScore = Math.max(bestScore, Math.round(score));
     }
   }
@@ -501,13 +568,29 @@ function boot() {
     overdrivePulse = Math.max(0, overdrivePulse - stepSize / .24);
     fovRelease = Math.max(0, fovRelease - stepSize / .2);
     if (combo && time + 1e-9 >= comboUntil) { combo = 0; dirty = true; }
-    if (!crashing) drive();
+    if (!crashing && !challengeGameOver) drive();
     syncTrack();
     traffic.step(stepSize, distanceS, lane, speed);
     if (crashing) {
-      crashElapsed += stepSize; explosion.update(stepSize);
-      if (crashElapsed + 1e-9 >= CRASH_TIME) recover();
-    } else {
+      if (challengeGameOver) {
+        if (crashElapsed < CRASH_TIME) {
+          crashElapsed = Math.min(CRASH_TIME, crashElapsed + stepSize);
+          explosion.update(stepSize);
+        }
+        if (!settlementOpen) {
+          settlementDelay = Math.max(0, settlementDelay - stepSize);
+          if (settlementDelay <= 1e-9) {
+            settlementOpen = true;
+            hud.clearInputs();
+            hud.setDrawerOpen(false);
+            dirty = true;
+          }
+        }
+      } else {
+        crashElapsed += stepSize; explosion.update(stepSize);
+        if (crashElapsed + 1e-9 >= CRASH_TIME) recover();
+      }
+    } else if (!challengeGameOver) {
       checkEncounters();
       if (invulnerability > 0) invulnerability = invulnerability <= stepSize + 1e-9 ? 0 : invulnerability - stepSize;
     }
@@ -544,7 +627,7 @@ function boot() {
     bike.setPose(pos, tangent, right, up, roll, steerNow);
     cameraPose(laneNow, roll, time - (1 - alpha) * stepSize);
     traffic.present(alpha, s);
-    const visible = !crashing && (invulnerability <= 0 || Math.floor((2.5 - invulnerability) * 20 + 1e-7) % 2 === 0);
+    const visible = !crashing && !challengeGameOver && (invulnerability <= 0 || Math.floor((2.5 - invulnerability) * 20 + 1e-7) % 2 === 0);
     bike.setVisible(visible);
     const light = explosion.getFlashAmount();
     if (flashLevel !== light) { flashLevel = light; flash.style.opacity = String(light); }
@@ -600,6 +683,9 @@ function boot() {
       distanceS, lane, targetLane, sectionTheme: track.zone, activeViaductChunks: activeChunks, recenterCount, seamMaxError,
       gameMode, activeTraffic: traffic.active, trafficMax: traffic.max, trafficAvoidances: traffic.avoidances,
       crashing, crashElapsed, invulnerability, collisionCount, nearMissCount, combo, bestCombo,
+      challengeGameOver, settlementOpen, finalScore, isNewBest,
+      peakSpeed: runPeakSpeed, peakOverdrive: runPeakOverdrive,
+      cruiseScore: Math.round(cruiseScore), dodgeScore: Math.round(dodgeScore), nearMissScore: Math.round(nearMissScore),
       score: Math.round(score), bestScore, overdriveStacks, currentMaxSpeed, accelMultiplier,
       isAtCurrentCap: isAtCurrentCap(), extremeDodgeCount, lastDodgeGrade, overdrivePulse,
       trafficSnapshot: traffic.snapshot(distanceS),
@@ -628,7 +714,7 @@ function boot() {
   }
 
   function setOverdriveStacks(stacks) {
-    if (crashing || !Number.isFinite(stacks)) return;
+    if (crashing || challengeGameOver || !Number.isFinite(stacks)) return;
     pendingDodge.serial = 0;
     applyStacks(stacks);
     setSpeed(speed);

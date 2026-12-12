@@ -11,7 +11,7 @@ const designs=[
   {type:'van',length:5.40,width:2.04,height:2.48,r:.38,front:-1.81,rear:1.61}
 ];
 const SLOTS=14;
-const NOTICE=.45,CHANGE=.65,LOOK=1.6,SPAN=56,ALL=(1<<LANE_COUNT)-1;
+const NOTICE=2.0,CHANGE=.85,LOOK=1.6,SPAN=56,ALL=(1<<LANE_COUNT)-1;
 const modes={
   casual:{max:6,interval:1.4,jitter:1,slow:.4,medium:.8,ranges:[62,90,92,122,125,148]},
   challenge:{max:12,interval:.25,jitter:.14,slow:.54,medium:.74,ranges:[44,78,84,116,140,174]}
@@ -193,8 +193,9 @@ function buildDesign(spec){
     const blink=d<0?parts.left:parts.right;
     head.box(d*(W-.289),frontY,-L+.054,.341,gt?.067:.114,.106,.026,d*(gt?.16:.045));
     fog.box(d*(W-.285),bumper,-L+.021,.21,.056,.042,.021);
-    blink.box(d*(W-.101),frontY,-L+.067,.085,.091,.13,.02);
-    blink.box(d*(W-.109),tailY,L-.056,.106,.094,.112,.019);
+    blink.box(d*(W-.095),frontY,-L+.064,.128,.116,.155,.022);
+    blink.box(d*(W-.086),tailY,L-.052,.158,gt?.114:.142,.138,.024);
+    blink.box(d*(W+.002),belt+.106,a+.29,.028,.034,.155,.008);
     tail.box(d*(W-.30),tailY,L-.041,.291,gt?.061:.104,.082,.024,d*(gt?.22:0));
     if(suv)tail.box(d*.77,1.146,L-.063,.095,.51,.10,.029);
     if(gt){
@@ -209,7 +210,7 @@ function buildDesign(spec){
   }
   if(suv)paint.box(0,high+.029,1.95,1.58,.075,.465,.028);
   const stopZ=van?L-.024:suv?2.173:gt?2.115:1.67;
-  stop.box(0,van?2.31:suv?high:gt?1.031:belt+.046,stopZ,.65,.054,.047,.016);
+  stop.box(0,van?2.31:suv?high:gt?1.031:belt+.046,stopZ,.74,.068,.054,.016);
   const geometry={};
   for(const key in parts)geometry[key]=parts[key].geometry();
   return {spec,geometry,wheels:wheels(r)};
@@ -229,7 +230,7 @@ function createFleet(scene,fx,u){
     tail:cel('#ab283b',.77,.23,'#ff192c'),stop:cel('#771b2e',.77),left:cel('#a66428',.77)
   };
   surfaces.right=surfaces.left;
-  const bright=cel('#ff3428',.77,0,'#ff1120',8.7),amber=cel('#ffae36',.77,0,'#ff9c11',6.4);
+  const bright=cel('#ff261c',.77,0,'#ff0e18',13.2),amber=cel('#ffb228',.77,0,'#ff9400',9.8);
   const tire=cel('#1f2934',.14,.04),hub=cel('#a6b9c3',.66,.72);
   const pool=createGroundPoolFXMaterial(u,{color:'#ffedbe',falloff:2.6,softSpan:.055});
   const plane=new T.PlaneGeometry(4.5,9).rotateX(-Math.PI/2);
@@ -290,7 +291,7 @@ function createFleet(scene,fx,u){
       for(let j=0;j<4;j++)axles[j].rotation.x=spin;
       parts.stop.material=v.braking?bright:surfaces.stop;
       parts.tail.material=v.braking?bright:surfaces.tail;
-      const blink=v.signal!==0&&((v.clock+(v.state==='evading'?NOTICE:0))*3.2)%1<.52;
+      const blink=v.signal!==0&&((v.clock+(v.state==='evading'?v.noticeTime:0))*2.4)%1<.56;
       parts.left.material=blink&&v.signal<0?amber:surfaces.left;
       parts.right.material=blink&&v.signal>0?amber:surfaces.right;
       spot.visible=lit;
@@ -317,6 +318,7 @@ export function createTrafficSystem(scene,fxScene,u){
   const slots=Array.from({length:SLOTS},(_,slot)=>({
     ...fleet.makeSlot(),slot,active:false,serial:0,spec:designs[0],s:0,prevS:0,lane:0,prevLane:0,
     from:0,targetLane:0,mask:0,v:0,cruise:0,state:'cruising',signal:0,clock:0,spin:0,
+    noticeTime:NOTICE,weaveIn:3.5,suddenBrakeIn:4.5,suddenBrakeLeft:0,brakeLead:0,brakeTarget:0,isTest:false,
     braking:false,passed:false,considered:false
   }));
   const order=new Array(slots.length);
@@ -354,6 +356,9 @@ export function createTrafficSystem(scene,fxScene,u){
     v.s=v.prevS=s;v.lane=v.prevLane=v.from=v.targetLane=lane;
     v.mask=1<<lane;v.v=v.cruise=kmh/3.6;
     v.state='cruising';v.clock=v.signal=v.spin=0;
+    v.noticeTime=NOTICE;v.weaveIn=2.5+random()*5.5;
+    v.suddenBrakeIn=3.0+random()*7.0;v.suddenBrakeLeft=0;v.brakeLead=0;v.brakeTarget=v.cruise;
+    v.isTest=!!test;
     v.passed=v.braking=false;v.considered=test;
     fleet.fit(v,index,Math.floor(random()*paints.length));
     return v.slot;
@@ -435,8 +440,9 @@ export function createTrafficSystem(scene,fxScene,u){
   function plan(v,dt,playerS,playerLane,kmh){
     if(v.state==='signaling'){
       v.clock+=dt;
-      if(v.clock+1e-9>=NOTICE){
-        if(!clearSide(v,v.targetLane,false)){finish(v,v.from);return;}
+      if(v.clock+1e-9>=v.noticeTime){
+        const playerBeside=Math.abs(v.s-playerS)<7.5&&Math.abs(playerLane-v.targetLane)<.65;
+        if(playerBeside||!clearSide(v,v.targetLane,false)){finish(v,v.from);return;}
         v.state='evading';v.clock=0;avoidances++;
       }
       return;
@@ -448,26 +454,56 @@ export function createTrafficSystem(scene,fxScene,u){
       if(v.clock+1e-9>=CHANGE)finish(v,v.targetLane);
       return;
     }
-    let closing=false,courtesy=false;
-    for(let j=0;j<slots.length;j++){
-      const b=slots[j];
-      if(!b.active||b.s<=v.s||!(v.mask&b.mask)||v.cruise<=b.v)continue;
-      const gap=b.s-v.s;
-      if(sweptOverlap(gap,gap+(b.v-v.cruise)*LOOK,0,0,(v.spec.length+b.spec.length)*.5+5,0)){
-        closing=true;break;
+    const relS=v.s-playerS;
+    if(!v.isTest&&v.suddenBrakeLeft<=0&&relS>22&&relS<195&&v.v>52/3.6){
+      v.suddenBrakeIn-=dt;
+      if(v.suddenBrakeIn<=0){
+        v.suddenBrakeIn=4.8+random()*8.5;
+        if(random()<(rules===modes.challenge?.65:.42)){
+          v.suddenBrakeLeft=1.65+random()*1.45;
+          v.brakeLead=.28;
+          v.brakeTarget=Math.max(30/3.6,v.cruise*(.44+random()*.16));
+        }
+      }
+    }
+    let closing=false,courtesy=false,weave=false;
+    if(v.suddenBrakeLeft<=0){
+      for(let j=0;j<slots.length;j++){
+        const b=slots[j];
+        if(!b.active||b.s<=v.s||!(v.mask&b.mask)||v.cruise<=b.v)continue;
+        const gap=b.s-v.s;
+        if(sweptOverlap(gap,gap+(b.v-v.cruise)*LOOK,0,0,(v.spec.length+b.spec.length)*.5+5,0)){
+          closing=true;break;
+        }
       }
     }
     // Once per encounter, and only on a steady approach. Challenge never looks at the rider.
-    if(!closing&&rules===modes.casual&&!v.considered&&steady>1.2&&Math.abs(playerLane-v.lane)<.25&&
-       v.s-playerS>22&&v.s-playerS<52&&kmh>v.v*3.6+10){
+    if(!closing&&v.suddenBrakeLeft<=0&&rules===modes.casual&&!v.considered&&steady>1.2&&Math.abs(playerLane-v.lane)<.25&&
+       relS>22&&relS<52&&kmh>v.v*3.6+10){
       v.considered=true;courtesy=random()<.09;
     }
-    if(!closing&&!courtesy)return;
-    let lane=v.from-1;
-    if(!clearSide(v,lane,courtesy)){
-      lane=v.from+1;if(!clearSide(v,lane,courtesy))return;
+    if(!v.isTest){
+      v.weaveIn-=dt;
+      if(!closing&&!courtesy&&v.suddenBrakeLeft<=0&&v.weaveIn<=0&&relS>18&&relS<235){
+        v.weaveIn=3.5+random()*6.5;
+        weave=random()<(rules===modes.challenge?.72:.50);
+      }
     }
+    if(!closing&&!courtesy&&!weave)return;
+    let lane=-1;
+    if(weave){
+      const dir=random()<.5?-1:1;
+      if(clearSide(v,v.from+dir,false))lane=v.from+dir;
+      else if(clearSide(v,v.from-dir,false))lane=v.from-dir;
+    }else{
+      lane=v.from-1;
+      if(!clearSide(v,lane,courtesy)){
+        lane=v.from+1;if(!clearSide(v,lane,courtesy))return;
+      }
+    }
+    if(lane<0)return;
     v.targetLane=lane;v.signal=lane-v.from;v.mask|=1<<lane;
+    v.noticeTime=weave?2.0+random()*.85:1.75+random()*.55;
     v.state='signaling';v.clock=0;
   }
 
@@ -490,9 +526,20 @@ export function createTrafficSystem(scene,fxScene,u){
         desired=Math.min(desired,b.v+Math.max(0,gap-SPAN-1)/LOOK);
       }
     }
+    let maxDecel=11,suddenActive=false;
+    if(v.suddenBrakeLeft>0){
+      suddenActive=true;
+      v.suddenBrakeLeft=Math.max(0,v.suddenBrakeLeft-dt);
+      if(v.brakeLead>0){
+        v.brakeLead=Math.max(0,v.brakeLead-dt);
+      }else{
+        desired=Math.min(desired,v.brakeTarget);
+        maxDecel=16;
+      }
+    }
     const old=v.v;
-    v.v=Math.max(0,Math.min(old+dt*3.4,Math.max(old-dt*11,desired),(limit-v.s)/dt));
-    v.braking=v.v<old-.001;
+    v.v=Math.max(0,Math.min(old+dt*3.4,Math.max(old-dt*maxDecel,desired),(limit-v.s)/dt));
+    v.braking=suddenActive||v.suddenBrakeLeft>0||v.v<old-.001;
     v.s+=v.v*dt;v.spin=(v.spin+v.v*dt/v.spec.r)%(Math.PI*2);
   }
   function step(dt,playerS,playerLane,kmh){
@@ -520,7 +567,8 @@ export function createTrafficSystem(scene,fxScene,u){
   function snapshot(playerS){
     return slots.filter(v=>v.active).map(v=>({
       slot:v.slot,type:v.spec.type,lane:v.lane,targetLane:v.targetLane,relS:v.s-playerS,
-      speed:v.v*3.6,braking:v.braking,signal:v.signal
+      speed:v.v*3.6,braking:v.braking,signal:v.signal,
+      state:v.state,noticeTime:v.noticeTime,signalClock:v.clock,suddenBraking:v.suddenBrakeLeft>0
     }));
   }
   function recenter(delta){

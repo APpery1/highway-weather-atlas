@@ -126,9 +126,27 @@ export function createHUD(actions) {
   const touchThrottleBtn = $('touchThrottle');
   const rotateEnterLandscapeBtn = $('rotateEnterLandscape');
   const rotateDismissBtn = $('rotateDismiss');
+  const settlementOverlay = $('settlementOverlay');
+  const settleNewBest = $('settleNewBest');
+  const settleScoreEl = $('settleScore');
+  const settleBestEl = $('settleBest');
+  const settleCruiseEl = $('settleCruise');
+  const settleDodgeEl = $('settleDodge');
+  const settleNearMissEl = $('settleNearMiss');
+  const settleCruiseBar = $('settleCruiseBar');
+  const settleDodgeBar = $('settleDodgeBar');
+  const settleNearMissBar = $('settleNearMissBar');
+  const settleDistanceEl = $('settleDistance');
+  const settlePeakSpeedEl = $('settlePeakSpeed');
+  const settleExtremeEl = $('settleExtreme');
+  const settleBestComboEl = $('settleBestCombo');
+  const settleRestartBtn = $('settleRestart');
+  const settleCasualBtn = $('settleCasual');
 
   let drawerOpen = false;
   let isCrashing = false;
+  let isChallengeGameOver = false;
+  let isSettlementOpen = false;
   let touchThrottle = false;
   let touchBrake = false;
   let fullscreenActive = isFullscreen();
@@ -198,6 +216,14 @@ export function createHUD(actions) {
   on(rotateDismissBtn, 'click', () => {
     gesture();
     document.body.classList.add('portrait-dismissed');
+  });
+  on(settleRestartBtn, 'click', () => {
+    gesture();
+    actions.resetRun();
+  });
+  on(settleCasualBtn, 'click', () => {
+    gesture();
+    actions.setMode('casual');
   });
 
   function setDrawerOpen(open) {
@@ -311,6 +337,7 @@ export function createHUD(actions) {
       e.stopPropagation();
       gesture();
       if (drawerOpen) setDrawerOpen(false);
+      if (isCrashing || isChallengeGameOver) return;
       try { el.setPointerCapture(e.pointerId); } catch {}
       pointers.add(e.pointerId);
       el.classList.add('active');
@@ -338,7 +365,7 @@ export function createHUD(actions) {
       e.stopPropagation();
       gesture();
       if (drawerOpen) setDrawerOpen(false);
-      if (isCrashing) return;
+      if (isCrashing || isChallengeGameOver) return;
       try { el.setPointerCapture(e.pointerId); } catch {}
       pointers.add(e.pointerId);
       el.classList.add('active');
@@ -393,6 +420,18 @@ export function createHUD(actions) {
       if (/^(Key[WASD]|Arrow\w+|Space)$/.test(e.code)) e.preventDefault();
       return;
     }
+    if (isChallengeGameOver || isSettlementOpen) {
+      if (/^(Key[WASD]|Arrow\w+|Space)$/.test(e.code)) {
+        e.preventDefault();
+        return;
+      }
+      if (e.repeat) return;
+      if (e.code === 'KeyR') {
+        gesture();
+        actions.resetRun();
+      }
+      return;
+    }
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     if (e.repeat) return;
     gesture();
@@ -421,7 +460,7 @@ export function createHUD(actions) {
   });
 
   function getInputs() {
-    if (isCrashing) {
+    if (isCrashing || isChallengeGameOver) {
       inputSnapshot.throttle = false;
       inputSnapshot.brake = false;
       return inputSnapshot;
@@ -432,8 +471,14 @@ export function createHUD(actions) {
   }
 
   function sync(vm) {
-    if (vm.crashing && !isCrashing) clearInputs();
+    const over = !!vm.challengeGameOver;
+    const settleOpen = !!vm.settlementOpen;
+    if ((vm.crashing && !isCrashing) || (over && !isChallengeGameOver) || (settleOpen && !isSettlementOpen)) {
+      clearInputs();
+    }
     isCrashing = !!vm.crashing;
+    isChallengeGameOver = over;
+    isSettlementOpen = settleOpen;
 
     const weatherIdx = weatherKeys.indexOf(vm.weatherKey);
     for (let i = 0; i < presetButtons.length; i++) {
@@ -478,7 +523,7 @@ export function createHUD(actions) {
       bestEl.textContent = String(vm.bestScore);
     }
     if (speedInput) {
-      speedInput.disabled = isCrashing;
+      speedInput.disabled = isCrashing || isChallengeGameOver;
       speedInput.max = String(vm.currentMaxSpeed);
       speedInput.value = String(roundedSpeed);
       speedInput.style.setProperty('--fill', `${100 * roundedSpeed / vm.currentMaxSpeed}%`);
@@ -501,14 +546,42 @@ export function createHUD(actions) {
     }
 
     if (eventBar) {
-      eventBar.hidden = !vm.eventActive;
+      const showEvent = vm.eventActive && !settleOpen;
+      eventBar.hidden = !showEvent;
       eventBar.classList.toggle('crash', isCrashing);
       eventBar.classList.toggle('challenge', isChallenge);
-      eventBar.classList.toggle('extreme', !isCrashing && vm.eventActive && vm.eventGrade === 'extreme');
-      if (!eventBar.hidden) {
+      eventBar.classList.toggle('extreme', !isCrashing && showEvent && vm.eventGrade === 'extreme');
+      if (showEvent) {
         eventBar.textContent = isCrashing
-          ? `碰撞 · ${vm.crashRemaining.toFixed(1)} s 后恢复`
+          ? (isChallengeGameOver
+            ? '碰撞 · 挑战结束 · 按 R 重开'
+            : `碰撞 · ${vm.crashRemaining.toFixed(1)} s 后恢复`)
           : vm.eventText;
+      }
+    }
+
+    if (settlementOverlay) {
+      settlementOverlay.hidden = !settleOpen;
+      if (settleOpen) {
+        const total = Math.max(0, Math.round(vm.finalScore || 0));
+        const best = Math.max(0, Math.round(vm.bestScore || 0));
+        const cruise = Math.max(0, Math.round(vm.cruiseScore || 0));
+        const dodge = Math.max(0, Math.round(vm.dodgeScore || 0));
+        const nearMiss = Math.max(0, Math.round(vm.nearMissScore || 0));
+        const sum = Math.max(1, cruise + dodge + nearMiss);
+        if (settleNewBest) settleNewBest.hidden = !vm.isNewBest;
+        if (settleScoreEl) settleScoreEl.textContent = total.toLocaleString('en-US');
+        if (settleBestEl) settleBestEl.textContent = best.toLocaleString('en-US');
+        if (settleCruiseEl) settleCruiseEl.textContent = cruise.toLocaleString('en-US');
+        if (settleDodgeEl) settleDodgeEl.textContent = dodge.toLocaleString('en-US');
+        if (settleNearMissEl) settleNearMissEl.textContent = nearMiss.toLocaleString('en-US');
+        if (settleCruiseBar) settleCruiseBar.style.transform = `scaleX(${total > 0 ? cruise / sum : 0})`;
+        if (settleDodgeBar) settleDodgeBar.style.transform = `scaleX(${total > 0 ? dodge / sum : 0})`;
+        if (settleNearMissBar) settleNearMissBar.style.transform = `scaleX(${total > 0 ? nearMiss / sum : 0})`;
+        if (settleDistanceEl) settleDistanceEl.textContent = (vm.distanceS / 1000).toFixed(2);
+        if (settlePeakSpeedEl) settlePeakSpeedEl.textContent = String(Math.round(vm.peakSpeed || 0));
+        if (settleExtremeEl) settleExtremeEl.textContent = String(vm.extremeDodgeCount || 0);
+        if (settleBestComboEl) settleBestComboEl.textContent = `×${vm.bestCombo || 0}`;
       }
     }
 
@@ -529,11 +602,13 @@ export function createHUD(actions) {
     if (simStatusEl) {
       simStatusEl.textContent = vm.paused
         ? '暂停'
-        : isCrashing
-          ? '恢复中'
-          : vm.invulnerability > 0
-            ? '保护中'
-            : '巡航';
+        : isChallengeGameOver
+          ? '已结算'
+          : isCrashing
+            ? '恢复中'
+            : vm.invulnerability > 0
+              ? '保护中'
+              : '巡航';
     }
     if (shotNumberEl) shotNumberEl.textContent = `0${vm.cameraPreset + 1}`;
     if (cameraLabelEl) cameraLabelEl.textContent = vm.cameraLabel;
@@ -541,6 +616,7 @@ export function createHUD(actions) {
 
   function dispose() {
     setPauseMenuOpen(false);
+    if (settlementOverlay) settlementOverlay.hidden = true;
     clearInputs();
     abort.abort();
   }
