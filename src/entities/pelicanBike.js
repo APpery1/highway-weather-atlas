@@ -2236,13 +2236,14 @@ void main(){
   // Update 6 translucent 3D aerodynamic airflow ribbons (>160 km/h) in-place.
   function updateAirflowStreaks(time, speedKmh, latSlip) {
     const strength = smoothstep(158, 205, speedKmh);
-    matAirflow.uniforms.uAirStrength.value = strength;
+    const rush = smoothstep(160, 220, speedKmh);
+    matAirflow.uniforms.uAirStrength.value = strength * (1 + .26 * rush);
     airflowMesh.visible = strength > 0.003;
     if (!airflowMesh.visible) return;
 
     const headY = headGroup.position.y + 0.08;
     const headZ = headGroup.position.z + 0.04;
-    const ribbonLen = lerp(1.55, 2.75, strength);
+    const ribbonLen = lerp(1.55, 2.75, strength) + .48 * rush;
 
     for (let s = 0; s < STREAK_COUNT; s++) {
       const side = (s % 2 === 0) ? -1 : 1;
@@ -2255,11 +2256,13 @@ void main(){
       } else { // Rear tail cowl aero trails
         ox = side * 0.145; oy = 1.03; oz = 0.94; width = 0.018;
       }
+      const flare = pair === 0 ? 0 : rush;
+      width *= 1 + .28 * flare;
       const base = s * streakVertsPerRibbon;
       for (let i = 0; i <= STREAK_SEGS; i++) {
         const t = i / STREAK_SEGS;
-        const ripple = Math.sin(t * 7.5 - time * 26 + s * 1.3) * 0.035 * t;
-        const cx = ox + side * 0.06 * t - latSlip * 0.16 * t * t + ripple;
+        const ripple = Math.sin(t * (7.5 + 3 * flare) - time * 29 + s * 1.3) * 0.035 * t;
+        const cx = ox + side * (.06 + .18 * flare) * t - latSlip * 0.16 * t * t + ripple;
         const cy = oy + (pair === 0 ? -0.06 * t : 0.04 * t) + Math.cos(t * 6 - time * 22 + s) * 0.022 * t;
         const cz = oz + t * ribbonLen;
         const hw = width * (1 - t * 0.45);
@@ -2376,7 +2379,8 @@ void main(){
         }
       } else {
         // >200 km/h: 4 rotating emitters (front rim, front tire edge, rear rim, rear tire edge) 360° golden spark halo!
-        const rate = lerp(420, 620, clamp((speedKmh - 200) / 20, 0, 1));
+        const spray = smoothstep(200, 220, speedKmh);
+        const rate = lerp(445, 740, spray);
         sparkSpawnAcc = Math.min(sparkSpawnAcc + rate * dt, 24);
         while (sparkSpawnAcc >= 1) {
           sparkSpawnAcc -= 1;
@@ -2402,13 +2406,13 @@ void main(){
           const tanY = Math.cos(phi) * tanSpeed + Math.sin(phi) * radKick;
           const tanZ = -Math.sin(phi) * tanSpeed + Math.cos(phi) * radKick;
 
-          skVx[idx] = sideSign * (0.65 + rand() * 1.35) - latSlip * 0.8;
-          skVy[idx] = tanY;
-          skVz[idx] = tanZ + 6.5 + speedMps * 0.15;
+          skVx[idx] = sideSign * (0.65 + rand() * 1.35) * (1 + .46 * spray) - latSlip * 0.8;
+          skVy[idx] = tanY * (1 + .14 * spray);
+          skVz[idx] = tanZ + 6.5 + speedMps * (0.15 + .05 * spray);
           skAge[idx] = 0;
           skLife[idx] = 0.11 + rand() * 0.17;
           skWidth[idx] = 0.009 + rand() * 0.0095;
-          skStreak[idx] = 0.026 + rand() * 0.024;
+          skStreak[idx] = (0.026 + rand() * 0.024) * (1 + .18 * spray);
         }
       }
     }
@@ -2543,13 +2547,14 @@ void main(){
     // Dual 3D Ghostfire exhaust flames positioned directly at nozzle mouths in leanPivot space
     leanPivot.updateMatrixWorld(true);
     invLeanMat.copy(leanPivot.matrixWorld).invert();
-    const flameLen = speedKmh > 160
-      ? lerp(1.42, 2.28, clamp((speedKmh - 160) / 60, 0, 1)) * (0.92 + 0.12 * Math.sin(time * 32))
-      : lerp(0.18, 0.52, clamp(speedKmh / 160, 0, 1)) * (0.90 + 0.14 * Math.sin(time * 21));
-    const flameRad = lerp(0.75, 1.38, turbo);
-    const flameIntensity = speedKmh > 160
-      ? lerp(0.95, 1.55, clamp((speedKmh - 160) / 60, 0, 1))
-      : lerp(0.28, 0.62, clamp(speedKmh / 160, 0, 1));
+    const cruise = clamp(speedKmh / 160, 0, 1);
+    const spool = smoothstep(146, 172, speedKmh);
+    const rush = smoothstep(160, 220, speedKmh);
+    const pulse = lerp(.90 + .14 * Math.sin(time * 21),
+      .96 + .13 * Math.sin(time * 32) + .055 * Math.sin(time * 47), spool);
+    const flameLen = (lerp(.18, .52, cruise) + spool * 1.14 + rush * 1.06) * pulse;
+    const flameRad = lerp(.75, 1.46, turbo);
+    const flameIntensity = (lerp(.28, .62, cruise) + .44 * spool + .68 * rush) * (1 + rush * (pulse - .96) * .63);
 
     for (let i = 0; i < flameEntries.length; i++) {
       const f = flameEntries[i];

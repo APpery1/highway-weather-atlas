@@ -123,13 +123,27 @@ void main(){
   result=vec4(textureLod(tDetail,vUv,0.0).rgb+blur*(.67/16.),1.);
 }`;
 const composite = head + `
-uniform sampler2D tAux,tBloom;
+uniform sampler2D tAux,tBloom,tSceneDepth;
 uniform float uTime,uRainLens,uSpeedNorm;
-vec3 radiance(vec2 p){return textureLod(tInput,p,0.0).rgb+.39*textureLod(tBloom,p,0.0).rgb;}
 float hash(vec2 p){return fract(sin(dot(p,vec2(49.7,87.3)))*21346.1);}
+float slipstream(vec2 radial,float r){
+  // Angular bins close at +/- pi. Width in pixels stays legible on narrow screens.
+  float angle=(atan(radial.y,radial.x)/6.2831853+.5)*232.;
+  float id=floor(angle),seed=hash(vec2(id,4.));
+  float phase=fract(uTime*(2.8+2.1*seed)+hash(vec2(id,6.)));
+  float head=.28+.61*phase;
+  float tail=(head-r)/(.052+.18*seed);
+  float envelope=smoothstep(-.09,.05,tail)*(1.-smoothstep(.08,1.,tail));
+  float offset=abs(fract(angle)-.5);
+  float pixel=36.925*length(radial.yx*uPixel)/(r*r);
+  float filament=1.-smoothstep(.009,.032+.72*pixel,offset);
+  return filament*envelope*smoothstep(.27,.58,r)*smoothstep(.24,.86,seed);
+}
 void main(){
   vec2 uv=vUv; float glint=0.;
-  if(uRainLens>.01){
+  vec4 aux=textureLod(tAux,vUv,0.0);
+  bool hero=aux.a>.5;
+  if(!hero && uRainLens>.01){
     vec2 grid=uv*vec2(12.*uPixel.y/uPixel.x,12.);
     grid.y+=uTime*.17;
     vec2 cell=floor(grid);
@@ -145,24 +159,34 @@ void main(){
       float lowerArc=exp(-54.*(r2-.57)*(r2-.57))*smoothstep(.04,.64,-q.y);
       float sparkle=pow(max(0.,dot(normal,normalize(vec3(-.38,.46,.80)))),34.);
       glint=(.10*lowerArc+.32*sparkle)*strength;
+      if(textureLod(tAux,uv,0.0).a>.5){uv=vUv;glint=0.;}
     }
   }
-  vec3 c=radiance(uv);
+  vec3 c=textureLod(tInput,uv,0.0).rgb;
   vec2 radial=vUv-vec2(.5,.46);
-  float speed=smoothstep(160./220.,1.,uSpeedNorm)*smoothstep(.18,.6,length(radial));
-  if(speed>.001 && textureLod(tAux,vUv,0.0).a<.5){
+  float r=length(radial);
+  float speed=smoothstep(135./220.,1.,uSpeedNorm)*smoothstep(.17,.58,r);
+  if(!hero && speed>.001){
     float w=1.;
-    for(int k=1;k<=5;k++){
-      vec2 tap=uv-radial*(float(k)*speed*.011);
-      vec2 split=radial*speed*.0018;
+    vec2 split=radial*speed*.0044;
+    for(int k=1;k<=7;k++){
+      vec2 tap=uv-radial*(float(k)*speed*.0165);
       if(max(textureLod(tAux,tap,0.0).a,max(textureLod(tAux,tap+split,0.0).a,textureLod(tAux,tap-split,0.0).a))>.5)continue;
-      c+=vec3(radiance(tap+split).r,radiance(tap).g,radiance(tap-split).b);w++;
+      c+=vec3(textureLod(tInput,tap+split,0.0).r,textureLod(tInput,tap,0.0).g,textureLod(tInput,tap-split,0.0).b);
+      w++;
     }
     c/=w;
   }
-  c=max(c+glint,0.);
+  // Bloom is already low frequency. Composite it once, outside the 7-tap loop.
+  c=max(c+.39*textureLod(tBloom,uv,0.0).rgb+glint,0.);
+  if(!hero && r>.27 && uSpeedNorm>158./220.){
+    float rush=smoothstep(158./220.,1.,uSpeedNorm);
+    float sky=step(.999999,textureLod(tSceneDepth,vUv,0.0).r);
+    float visibility=aux.r>.02?.08:mix(1.,.28,aux.b*(1.-sky));
+    c+=vec3(.58,.92,1.)*slipstream(radial,r)*rush*visibility*.67;
+  }
   c=clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),0.,1.);
-  c*=1.-.13*smoothstep(.16,.72,length(radial));
+  c*=1.-.13*smoothstep(.16,.72,r);
   c=mix(12.92*c,1.055*pow(c,vec3(1./2.4))-.055,step(vec3(.0031308),c));
   float ign=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
   result=vec4(c+(ign-.5)/255.,1.);
@@ -204,8 +228,9 @@ export function createPipeline(renderer,u){
   mrt.depthTexture=depth();
   const hdrStylizedTarget=target(), ldrTarget=target(T.UnsignedByteType);
   const down=Array.from({length:5},()=>target()), up=Array.from({length:4},()=>target());
-  const shadow=new T.WebGLRenderTarget(1536,1536,{depthTexture:depth(1536,1536),minFilter:T.NearestFilter,magFilter:T.NearestFilter});
-  const lightCam=new T.OrthographicCamera(-47,47,60,-60,1,180);
+  const shadowSize=2048;
+  const shadow=new T.WebGLRenderTarget(shadowSize,shadowSize,{depthTexture:depth(shadowSize,shadowSize),minFilter:T.NearestFilter,magFilter:T.NearestFilter});
+  const lightCam=new T.OrthographicCamera(-30,30,44,-34,1,180);
   const zero=new T.Vector3(),center=new T.Vector3(),light=u.uLight.value;
   lightCam.position.copy(light);lightCam.lookAt(zero);lightCam.layers.set(1);lightCam.updateMatrixWorld();
   const lx=new T.Vector3().setFromMatrixColumn(lightCam.matrixWorld,0);
@@ -213,7 +238,7 @@ export function createPipeline(renderer,u){
   const sx=(lightCam.right-lightCam.left)/shadow.width,sy=(lightCam.top-lightCam.bottom)/shadow.height;
   function followShadow(focus){
     // Snap in absolute light space: rebasing changes only the view translation, never the grid.
-    center.copy(focus).add(u.uOriginOffset.value);center.z-=22;
+    center.copy(focus).add(u.uOriginOffset.value);center.z-=10;
     const x=center.dot(lx),y=center.dot(ly);
     center.addScaledVector(lx,Math.floor(x/sx)*sx-x).addScaledVector(ly,Math.floor(y/sy)*sy-y);
     lightCam.position.copy(center).sub(u.uOriginOffset.value).addScaledVector(light,80);

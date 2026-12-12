@@ -41,15 +41,16 @@ function boot() {
   const sound = createSoundEngine();
 
   const shots = [
-    { eye: [.95, 2.05, 5.15], focus: [-.08, 1.32, -8.5], fov: 48, label: '追尾纵深' },
-    { eye: [3.95, 1.48, 2.35], focus: [-.15, 1.08, -.55], fov: 41, label: '电影侧后方' },
-    { eye: [1.55, .72, 3.65], focus: [.18, 1.15, -6], fov: 58, label: '低机位狂飙' }
+    { eye: [.95, 2.05, 5.15], focus: [-.08, 1.32, -8.5], fov: 48, maxFov: 66, drop: .22, label: '追尾纵深' },
+    { eye: [3.95, 1.48, 2.35], focus: [-.15, 1.08, -.55], fov: 41, maxFov: 50, drop: 0, label: '电影侧后方' },
+    { eye: [1.55, .72, 3.65], focus: [.18, 1.15, -6], fov: 58, maxFov: 72, drop: .14, label: '低机位狂飙' }
   ];
   const themeNames = { open: '观景高架', cableBridge: '云江斜拉桥', barrier: '弧形声屏障' };
 
   let painterly = true, preset = 0, speed = 90, paused = false, tabHidden = false, time = 0, yaw = 0, pitch = 0, fps = 0;
   let distanceS = 0, lane = 1, targetLane = 1, laneVelocity = 0, lean = 0, steer = 0, braking = false, throttling = false, shotSide = 1;
   let previousS = distanceS, previousLane = lane, previousLean = lean, previousSteer = steer;
+  let jointTime = -Infinity;
   let gameMode = 'casual', crashing = false, crashElapsed = 0, invulnerability = 0, culprit = 0;
   let collisionCount = 0, nearMissCount = 0, combo = 0, bestCombo = 0, comboUntil = 0;
   let eventText = '', eventUntil = 0, flashLevel = 0;
@@ -143,6 +144,7 @@ function boot() {
     notify(next ? (sound.isMuted() ? '都市电台已开启（当前静音）' : '都市巡航电台 · 已开启') : '都市巡航电台 · 已关闭', 1.35);
   }
   function resetRun() {
+    jointTime = -Infinity;
     hud.clearInputs(); braking = throttling = crashing = false; explosion.reset();
     crashElapsed = invulnerability = culprit = collisionCount = nearMissCount = combo = bestCombo = comboUntil = 0;
     distanceS = laneVelocity = lean = steer = accumulator = 0; lane = targetLane = shotSide = 1; speed = 90;
@@ -168,6 +170,7 @@ function boot() {
   }
   function teleport(metres) {
     if (!Number.isFinite(metres)) throw new RangeError('Invalid distance');
+    jointTime = -Infinity;
     distanceS = metres; traffic.reset(gameMode, distanceS); resetInterpolation(); syncTrack();
     syncAudioFrame(); sound.update(0, audioFrame);
     dirty = true; draw();
@@ -185,19 +188,30 @@ function boot() {
       resetInterpolation(); syncTrack(); draw();
     }
   }
-  function cameraPose(laneNow, roll) {
+  function cameraPose(laneNow, roll, renderTime) {
     const { pos, tangent, right, up } = view, shot = shots[preset], eye = shot.eye, aim = shot.focus;
+    const rush = T.MathUtils.smoothstep(speed, 115, 220);
     const narrow = clamp((1.15 - camera.aspect) / .72, 0, 1);
     // Keep the eye inside the parapet, trading lateral reach for trailing distance.
     const side = preset === 0 ? 1 : shotSide, x = laneOffset(laneNow);
     const lateral = clamp(eye[0] * side, -6.55 - x, 6.55 - x);
-    const back = Math.sqrt(eye[2] ** 2 + eye[0] ** 2 - lateral ** 2) + narrow * 2.8;
-    camera.position.copy(pos).addScaledVector(right, lateral).addScaledVector(up, eye[1]).addScaledVector(tangent, -back);
+    const back = Math.sqrt(eye[2] ** 2 + eye[0] ** 2 - lateral ** 2) + narrow * 2.8 + (preset === 0 ? rush * .55 : 0);
+    let height = eye[1] - rush * shot.drop;
+    if (!paused && !crashing && speed > 110) {
+      height += rush * rush * (.010 * Math.sin(renderTime * 87) + .007 * Math.sin(renderTime * 139));
+      const phase = (renderTime - jointTime) / .09;
+      if (phase >= 0 && phase < 1) {
+        height += .025 * Math.cos(phase * 5.1) * (1 - phase) ** 2;
+      }
+    }
+    camera.position.copy(pos).addScaledVector(right, lateral).addScaledVector(up, height).addScaledVector(tangent, -back);
     focus.copy(pos).addScaledVector(right, aim[0] * side).addScaledVector(up, aim[1]).addScaledVector(tangent, -aim[2]);
     camera.up.copy(up); camera.lookAt(focus);
     camera.position.add(explosion.getCameraShake());
-    camera.rotateY(yaw); camera.rotateX(-pitch); camera.rotateZ(roll * (preset === 0 ? .14 : .06));
-    camera.fov = shot.fov + (preset === 0 ? 10 * speed / 220 : 0); camera.updateProjectionMatrix();
+    camera.rotateY(yaw); camera.rotateX(-pitch);
+    camera.rotateZ(preset === 0 ? roll * (.14 + .11 * rush) + right.y * .46 * rush : roll * .06);
+    camera.fov = T.MathUtils.lerp(shot.fov, shot.maxFov, rush);
+    camera.updateProjectionMatrix();
   }
   function setCamera(index) {
     preset = clamp(Math.trunc(index) || 0, 0, 2); shotSide = lane < 1.5 ? 1 : -1; yaw = pitch = 0; dirty = true;
@@ -210,6 +224,7 @@ function boot() {
     dirty = true;
   }
   function pause(value) {
+    jointTime = -Infinity;
     paused = !!value; accumulator = 0; last = performance.now(); resetInterpolation();
     sound.setPaused(paused || tabHidden);
     dirty = true;
@@ -272,6 +287,9 @@ function boot() {
     braking = inputs.brake;
     speed = clamp(speed + stepSize * (braking ? -42 : throttling ? 28 : 0), 0, 220);
     distanceS += speed * stepSize / 3.6;
+    // Timestamp the actual crossing within this fixed tick, not the next rendered frame.
+    const joint = Math.floor(distanceS / 40) * 40;
+    if (speed > 110 && previousS < joint) jointTime = time - (distanceS - joint) * 3.6 / speed;
     // Critically damped lateral spring, in lanes per second. Road bank is already in the frame.
     const omega = 9;
     laneVelocity += stepSize * (omega * omega * (targetLane - lane) - 2 * omega * laneVelocity);
@@ -364,7 +382,8 @@ function boot() {
     const { pos, tangent, right, up } = sampleLane(metres, laneNow, 0, view);
     pos.sub(origin); u.uDeckY.value = pos.y;
     viaduct.update(metres); cityscape.update(metres, pos);
-    bike.setPose(pos, tangent, right, up, roll, steerNow); cameraPose(laneNow, roll);
+    bike.setPose(pos, tangent, right, up, roll, steerNow);
+    cameraPose(laneNow, roll, time - (1 - alpha) * stepSize);
     traffic.present(alpha, s);
     const visible = !crashing && (invulnerability <= 0 || Math.floor((2.5 - invulnerability) * 20 + 1e-7) % 2 === 0);
     bike.root.visible = bike.fxBody.visible = bike.fxGround.visible = bike.fxHead.visible = visible;

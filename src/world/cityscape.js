@@ -53,22 +53,30 @@ class Batch{
 }
 
 function streetMap(start){
-  const road=[],crossings=[],frame={};
+  const road=[],crossings=[],bays=[],frame={};
   for(let s=start-100;s<=start+CITY_CHUNK+100;s+=2){
     const {pos,zone}=sampleTrack(s,frame);
     // Include BOTH end stations of a bridge, even though the theme is half-open.
     const bay=zone==='cableBridge'||mod(s,BRIDGE_PERIOD)===200;
     road.push({x:pos.x,z:pos.z,radius:bay?56:20.2});
   }
+  // The shader's river follows a chord, not the curved road centreline. Include
+  // the wave excursions at both ends and a dry margin along the banks.
+  const firstBay=Math.floor(start/BRIDGE_PERIOD);
+  for(let i=firstBay-1;i<=firstBay+1;i++){
+    const a=sampleTrack(i*BRIDGE_PERIOD+40).pos,b=sampleTrack(i*BRIDGE_PERIOD+200,frame).pos;
+    const length=Math.hypot(b.x-a.x,b.z-a.z);
+    bays.push({x:(a.x+b.x)*.5,z:(a.z+b.z)*.5,nx:(b.x-a.x)/length,nz:(b.z-a.z)/length,half:length*.5+10});
+  }
   // The lower expressway runs obliquely from pier 2 of each four-piece group.
   const period=4*CHUNK_LENGTH;
-  for(let i=Math.floor(start/period)-1;i<=Math.floor(start/period)+1;i++){
+  for(let i=Math.floor(start/period)-2;i<=Math.floor(start/period)+2;i++){
     const f=sampleTrack(i*period+2*CHUNK_LENGTH+17,frame);
     const p=f.pos.addScaledVector(f.up,-16),across=f.right.addScaledVector(f.tangent,.34);
     across.y=0;across.normalize();
     crossings.push({x:p.x,z:p.z,nx:across.z,nz:-across.x});
   }
-  return {road,crossings,frame};
+  return {road,crossings,bays,frame};
 }
 
 function plot(streets,s,side,offset,layer,w,d){
@@ -88,7 +96,14 @@ function plot(streets,s,side,offset,layer,w,d){
   }
   // Leave voids between districts rather than pushing a riverside podium into a tower.
   if(layer===0&&offset>32)return null;
+  if(layer===4&&offset>43)return null;
   const x=pos.x+rx*offset,z=pos.z+rz*offset;
+  for(const p of streets.bays){
+    const dx=x-p.x,dz=z-p.z;
+    const a=Math.abs(rx*p.nx+rz*p.nz),b=Math.abs(rx*p.nz-rz*p.nx);
+    if(Math.abs(dx*p.nx+dz*p.nz)<p.half+halfW*a+halfD*b &&
+       Math.abs(dx*p.nz-dz*p.nx)<51+halfW*b+halfD*a)return null;
+  }
   for(const p of streets.crossings){
     const span=halfW*Math.abs(rx*p.nx+rz*p.nz)+halfD*Math.abs(rx*p.nz-rz*p.nx);
     if(Math.abs((x-p.x)*p.nx+(z-p.z)*p.nz)<span+5.7)return null;
@@ -101,7 +116,7 @@ function construct(batch,base,lot,kind,layer,w,d,h,print,rng){
   const {rx,rz,deck,side}=lot,x0=lot.x-base.x,z0=lot.z-base.z;
   const bottom=layer===0?deck-11:layer===1?-24:GROUND;
   const roof=bottom+h,seed=rng()*350,tint=rng(),building=batch('building');
-  const meta=[tint,OFFICE,seed,[.018,.052,.16][layer]];
+  const meta=[tint,OFFICE,seed,[.018,.052,.16,.44,.045][layer]];
   // +X points out of the road, +Z is the sign's reading direction on either bank.
   const point=(x,y,z)=>[x0+x*rx-z*rz,y,z0+x*rz+z*rx];
   const beacon=(x,y,z)=>batch('light').flare(point(x,y,z),seed);
@@ -122,7 +137,7 @@ function construct(batch,base,lot,kind,layer,w,d,h,print,rng){
         [0,lo[i][1]-bottom,span,lo[j][1]-bottom,span,hi[j][1]-bottom,0,hi[i][1]-bottom],meta);
     }
     building.quad(hi[0],hi[1],hi[2],hi[3],square,meta);
-    building.quad(lo[3],lo[2],lo[1],lo[0],square,meta);
+    if(layer<3)building.quad(lo[3],lo[2],lo[1],lo[0],square,meta);
   }
   // Consecutive tapered belts can share a rim without internal cap faces.
   function lathe(profile){
@@ -154,6 +169,19 @@ function construct(batch,base,lot,kind,layer,w,d,h,print,rng){
   }
   if(bottom>GROUND)box(0,GROUND,0,w*.89,bottom-GROUND,d*.89);
   switch(kind){
+    case 'terrace':{
+      box(0,bottom,0,w,h*.61,d,HOME);
+      box(.11*w,bottom+h*.61,0,w*.68,h*.39,d*.8,OFFICE);
+      box(-.36*w,bottom+h*.61,0,w*.16,.8,d*.69,GARDEN);
+      break;
+    }
+    case 'horizon':{
+      const inset=rng()<.47;
+      const shaft=inset?h*.82:h;
+      box(0,bottom,0,w,shaft,d,OFFICE);
+      if(inset)box(.08*w,bottom+shaft,0,w*.64,h-shaft,d*.72,OFFICE,side*(rng()-.5)*.46);
+      break;
+    }
     case 'setback':{
       const a=h*.54,b=h*.81;
       box(0,bottom,0,w,a,d,OFFICE);
@@ -294,6 +322,24 @@ function build(id,materials,origin){
         }
         construct(batch,base,lot,kind,layer,w,d,h,print,rng);
       }
+    }
+  }
+  // Independent stream: infill never reshuffles the gallery signs or hero towers.
+  const fill=randomStream(id+37109);
+  for(const side of [-1,1]){
+    for(let j=0;j<2;j++){
+      const offset=j?77+fill()*4:30+fill()*9;
+      const w=9+fill()*3,d=8+fill()*3;
+      const lot=plot(streets,start+40,side,offset,j?2:4,w,d);
+      if(lot)construct(batch,base,lot,'terrace',4,w,d,12+fill()*13,null,fill);
+    }
+    // Alternate radii even across chunk boundaries to leave sky between silhouettes.
+    for(let j=0;j<3;j++){
+      const offset=(mod(id+j,2)?202:148)+33*fill();
+      const s=start+(j+.5)*CITY_CHUNK/3;
+      const w=15+fill()*8,d=13+fill()*6,h=51+fill()*51;
+      const lot=plot(streets,s,side,offset,3,w,d)||plot(streets,s,side,offset<190?215:164,3,w,d);
+      if(lot)construct(batch,base,lot,'horizon',3,w,d,h,null,fill);
     }
   }
   for(const [key,b] of batches){

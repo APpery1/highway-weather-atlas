@@ -175,11 +175,27 @@ function build(id,materials,origin){
     const f=frame(17), c=point(17,0,-16),across=f.right.clone().addScaledVector(f.tangent,.34).normalize();
     across.y=0;across.normalize();
     const normal=V(0,1,0),width=normal.clone().cross(across).normalize();
-    function lower(d,x,h){return c.clone().addScaledVector(across,d).addScaledVector(width,x).addScaledVector(normal,h);}
-    strut(batch('concrete'),lower(-200,0,-.96),lower(200,0,-.96),10.6,1.80);
-    batch('traffic').quad(lower(-200,-5,0),lower(200,-5,0),lower(200,5,0),lower(-200,5,0),[0,0,0,400,1,400,1,0]);
-    for(const side of [-1,1])strut(batch('alloy'),lower(-200,5.18*side,.22),lower(200,5.18*side,.22),.23,.6);
-    for(let d=-180;d<=180;d+=36)strut(batch('concrete'),lower(d,0,-35),lower(d,0,-1.5),2.,2.6);
+    // Share every cut between slab, rails and traffic. Both ends finish below GROUND,
+    // even at the highest track crest. Keep a single flat span across the centre.
+    const drop=base.y+c.y+36;
+    function lower(d,x,h){
+      const t=Math.max(0,Math.abs(d)-340)/220;
+      return c.clone().addScaledVector(across,d).addScaledVector(width,x)
+        .addScaledVector(normal,h-drop*t*t*(3-2*t));
+    }
+    function span(a,b){
+      strut(batch('concrete'),lower(a,0,-.96),lower(b,0,-.96),10.6,1.80);
+      batch('traffic').quad(lower(a,-5,0),lower(b,-5,0),lower(b,5,0),lower(a,5,0),[0,a,0,b,1,b,1,a]);
+      for(const side of [-1,1])strut(batch('alloy'),lower(a,5.18*side,.22),lower(b,5.18*side,.22),.23,.6);
+    }
+    span(-340,340);
+    for(let d=340;d<560;d+=22){
+      span(d,d+22);span(-d-22,-d);
+    }
+    for(let d=-506;d<=506;d+=44){
+      const cap=lower(d,0,-1.5);
+      if(base.y+cap.y>-32)strut(batch('concrete'),lower(d,0,-35),cap,2.,2.6);
+    }
   }
   for(const [key,b] of batches){
     const geo=b.geometry();
