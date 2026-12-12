@@ -10,10 +10,11 @@ const designs=[
   {type:'coupe',length:4.45,width:1.92,height:1.24,r:.32,front:-1.36,rear:1.39},
   {type:'van',length:5.40,width:2.04,height:2.48,r:.38,front:-1.81,rear:1.61}
 ];
+const SLOTS=14;
 const NOTICE=.45,CHANGE=.65,LOOK=1.6,SPAN=56,ALL=(1<<LANE_COUNT)-1;
 const modes={
   casual:{max:6,interval:1.4,jitter:1,slow:.4,medium:.8,ranges:[62,90,92,122,125,148]},
-  challenge:{max:9,interval:.75,jitter:.6,slow:.50,medium:.82,ranges:[42,76,80,116,135,165]}
+  challenge:{max:12,interval:.25,jitter:.14,slow:.54,medium:.74,ranges:[44,78,84,116,140,174]}
 };
 
 // Intersect the two closed slab time intervals; testing the two axes independently
@@ -313,7 +314,7 @@ function createFleet(scene,fx,u){
 // Distances and speeds inside the simulation are metres and m/s, including on bends.
 export function createTrafficSystem(scene,fxScene,u){
   const fleet=createFleet(scene,fxScene,u);
-  const slots=Array.from({length:12},(_,slot)=>({
+  const slots=Array.from({length:SLOTS},(_,slot)=>({
     ...fleet.makeSlot(),slot,active:false,serial:0,spec:designs[0],s:0,prevS:0,lane:0,prevLane:0,
     from:0,targetLane:0,mask:0,v:0,cruise:0,state:'cruising',signal:0,clock:0,spin:0,
     braking:false,passed:false,considered:false
@@ -332,7 +333,7 @@ export function createTrafficSystem(scene,fxScene,u){
 
   // A wall in ANY ±28 m window also exists in a 56 m interval starting
   // at its rearmost car. Check every such start containing the new reservation.
-  function permits(s,mask){
+  function wouldWall(s,mask){
     for(let i=-1;i<slots.length;i++){
       if(i>=0&&!slots[i].active)continue;
       const start=i<0?s:slots[i].s;
@@ -342,9 +343,9 @@ export function createTrafficSystem(scene,fxScene,u){
         const b=slots[j];
         if(b.active&&b.s>=start&&b.s-start<=SPAN)lanes|=b.mask;
       }
-      if(lanes===ALL)return false;
+      if(lanes===ALL)return true;
     }
-    return true;
+    return false;
   }
   function place(s,lane,kmh,index,test=false){
     let i=0;while(slots[i].active)i++;
@@ -365,25 +366,27 @@ export function createTrafficSystem(scene,fxScene,u){
       place(s+26,2,83,0);place(s+53,0,139,2);
       place(s+83,0,89,1);place(s+130,3,70,3);
     }else{
-      place(s+30,2,54,3);place(s+49,0,156,2);place(s+82,0,67,1);
-      place(s+108,3,91,0);place(s+155,1,53,3);place(s+194,2,105,0);
+      place(s+29,2,54,3);place(s+45,0,158,2);place(s+66,3,72,1);
+      place(s+86,0,68,1);place(s+111,1,150,2);place(s+128,3,48,3);
+      place(s+151,1,62,1);place(s+174,2,104,0);
     }
     spawnIn=nextInterval();
   }
-  function spawn(playerS,kmh){
+  function spawn(playerS,kmh,extension){
+    const dense=rules===modes.challenge;
     const roll=random(),band=roll<rules.slow?0:roll<rules.medium?2:4;
     const speed=T.MathUtils.lerp(rules.ranges[band],rules.ranges[band+1],random());
-    const type=band===4?2:band===0&&random()<.58?3:random()<.5?0:1;
+    const type=band===4?2:band===0&&random()<.58?3:dense&&band===0?1:random()<.5?0:1;
     const behind=speed>kmh+8&&random()<.75;
-    for(let i=0;i<12;i++){
-      const lane=band===4?Math.floor(random()*2):Math.floor(random()*LANE_COUNT);
-      const s=playerS+(behind?-71+random()*12:177+random()*147);
+    for(let i=0;i<(dense?24:12);i++){
+      const lane=band===4?Math.floor(random()*2):dense&&band===0&&i<2?2+Math.floor(random()*2):Math.floor(random()*LANE_COUNT);
+      const s=playerS+(behind?-71+random()*12:177+extension+random()*(dense?58:147));
       const bit=1<<lane;
-      if(!permits(s,bit))continue;
+      if(wouldWall(s,bit))continue;
       let safe=true;
       for(let j=0;j<slots.length;j++){
         const b=slots[j];
-        if(b.active&&(b.mask&bit)&&Math.abs(b.s-s)<19){safe=false;break;}
+        if(b.active&&(b.mask&bit)&&Math.abs(b.s-s)<(dense?15:19)){safe=false;break;}
       }
       if(safe){place(s,lane,speed,type);return;}
     }
@@ -397,7 +400,7 @@ export function createTrafficSystem(scene,fxScene,u){
       if(b.active&&(b.mask&bit)&&Math.abs(b.s-s)<12)release(b);
     }
     // The probe owns its requested station, but never bypasses the population or wall limits.
-    while(active>=rules.max||!permits(s,bit)){
+    while(active>=rules.max||wouldWall(s,bit)){
       let victim=null;
       for(let i=0;i<slots.length;i++){
         const b=slots[i];
@@ -423,7 +426,7 @@ export function createTrafficSystem(scene,fxScene,u){
       const gap=b.s-v.s,clearance=(v.spec.length+b.spec.length)*.5+(courtesy?60:6);
       if(sweptOverlap(gap,gap+(b.v-v.v)*LOOK,0,0,clearance,0))return false;
     }
-    return permits(v.s,bit|v.mask);
+    return !wouldWall(v.s,bit|v.mask);
   }
   function finish(v,lane){
     v.from=v.lane=v.targetLane=lane;v.mask=1<<lane;
@@ -505,12 +508,14 @@ export function createTrafficSystem(scene,fxScene,u){
       while(j>0&&order[j-1].s<v.s){order[j]=order[j-1];j--;}
       order[j]=v;
     }
+    // Keep at least 177..285 m of approach, plus the same headroom for faster traffic.
+    const extension=108*T.MathUtils.clamp((kmh-220)/130,0,1);
     for(let i=0;i<n;i++){
       const v=order[i];move(v,i,dt);
-      if(v.s<playerS-75||v.s>playerS+360)release(v);
+      if(v.s<playerS-75||v.s>playerS+360+extension)release(v);
     }
     spawnIn-=dt;
-    if(spawnIn<=0&&active<rules.max){spawn(playerS,kmh);spawnIn=nextInterval();}
+    if(spawnIn<=0&&active<rules.max){spawn(playerS,kmh,extension);spawnIn=nextInterval();}
   }
   function snapshot(playerS){
     return slots.filter(v=>v.active).map(v=>({

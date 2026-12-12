@@ -124,20 +124,22 @@ void main(){
 }`;
 const composite = head + `
 uniform sampler2D tAux,tBloom,tSceneDepth;
-uniform float uTime,uRainLens,uSpeedNorm;
+uniform float uTime,uRainLens,uSpeedNorm,uOverdrive,uOverdrivePulse;
 float hash(vec2 p){return fract(sin(dot(p,vec2(49.7,87.3)))*21346.1);}
-float slipstream(vec2 radial,float r){
+vec3 slipstream(vec2 radial,float r){
   // Angular bins close at +/- pi. Width in pixels stays legible on narrow screens.
   float angle=(atan(radial.y,radial.x)/6.2831853+.5)*232.;
   float id=floor(angle),seed=hash(vec2(id,4.));
   float phase=fract(uTime*(2.8+2.1*seed)+hash(vec2(id,6.)));
   float head=.28+.61*phase;
-  float tail=(head-r)/(.052+.18*seed);
+  float tail=(head-r)/((.052+.18*seed)*(1.+1.12*uOverdrive));
   float envelope=smoothstep(-.09,.05,tail)*(1.-smoothstep(.08,1.,tail));
   float offset=abs(fract(angle)-.5);
-  float pixel=36.925*length(radial.yx*uPixel)/(r*r);
+  float pixel=36.925*length(radial.yx*uPixel)/max(r*r,.0001);
   float filament=1.-smoothstep(.009,.032+.72*pixel,offset);
-  return filament*envelope*smoothstep(.27,.58,r)*smoothstep(.24,.86,seed);
+  float goldMask=step(.58,hash(vec2(id,9.)));
+  vec3 hue=mix(vec3(.58,.92,1.),mix(vec3(.42,.96,1.),vec3(1.,.78,.28),goldMask),uOverdrive);
+  return hue*filament*envelope*smoothstep(.27,.58,r)*smoothstep(.24,.86,seed);
 }
 void main(){
   vec2 uv=vUv; float glint=0.;
@@ -168,9 +170,10 @@ void main(){
   float speed=smoothstep(135./220.,1.,uSpeedNorm)*smoothstep(.17,.58,r);
   if(!hero && speed>.001){
     float w=1.;
-    vec2 split=radial*speed*.0044;
+    vec2 split=radial*speed*mix(.0044,.0075,uOverdrive);
+    float stride=mix(.0165,.024,uOverdrive);
     for(int k=1;k<=7;k++){
-      vec2 tap=uv-radial*(float(k)*speed*.0165);
+      vec2 tap=uv-radial*(float(k)*speed*stride);
       if(max(textureLod(tAux,tap,0.0).a,max(textureLod(tAux,tap+split,0.0).a,textureLod(tAux,tap-split,0.0).a))>.5)continue;
       c+=vec3(textureLod(tInput,tap+split,0.0).r,textureLod(tInput,tap,0.0).g,textureLod(tInput,tap-split,0.0).b);
       w++;
@@ -183,8 +186,17 @@ void main(){
     float rush=smoothstep(158./220.,1.,uSpeedNorm);
     float sky=step(.999999,textureLod(tSceneDepth,vUv,0.0).r);
     float visibility=aux.r>.02?.08:mix(1.,.28,aux.b*(1.-sky));
-    c+=vec3(.58,.92,1.)*slipstream(radial,r)*rush*visibility*.67;
+    c+=slipstream(radial,r)*rush*visibility*(.67+.68*uOverdrive);
   }
+  if(!hero && uOverdrivePulse>.001){
+    vec2 p=abs(vUv*2.-1.);
+    float rim=pow(dot(p*p*p,p*p*p),1./6.);
+    float wave=abs(rim-(1.09-.31*uOverdrivePulse));
+    float halo=.24*exp(-wave*48.)+.12*smoothstep(.76,1.,rim);
+    vec3 tint=mix(vec3(.08,.85,1.),vec3(1.,.68,.14),smoothstep(.13,.92,p.y));
+    c+=tint*halo*uOverdrivePulse;
+  }
+  c=clamp(c,vec3(0.),vec3(64.));
   c=clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),0.,1.);
   c*=1.-.13*smoothstep(.16,.72,r);
   c=mix(12.92*c,1.055*pow(c,vec3(1./2.4))-.055,step(vec3(.0031308),c));

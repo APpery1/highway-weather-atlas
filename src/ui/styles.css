@@ -39,6 +39,12 @@ h1 span{font-size:12px;font-weight:500;border-left:1px solid #d9e9d488;padding-l
 .gear-badge{justify-self:end;font-size:10px;font-weight:700;padding:1px 5px;border-radius:2px;background:#a9e8cb1e;border:1px solid #a9e8cb4d;color:var(--mint);line-height:1.25}
 .gear-badge.fast{color:#ff9486;border-color:#ff796980;background:#ff645324}
 .speed input{grid-column:1 / -1;accent-color:var(--mint);width:100%;height:16px;margin:4px 0 0;cursor:pointer}
+.speed .overdrive{color:#ffe299;text-shadow:0 0 8px #c787ff,0 0 17px #9951ed;animation:ion .75s ease-in-out infinite alternate}
+.gear-badge.overdrive{background:#7743a452;border-color:#d49afa;color:#ffe299}
+.instruments.cap-armed{border-left-color:#ffda82;box-shadow:inset 2px 0 10px #fbd67830,0 0 9px #67fff257;animation:armed 1s ease-in-out infinite alternate}
+.cap-armed input{accent-color:#ffda82}
+@keyframes ion{to{color:#fff9dc;text-shadow:0 0 4px #ffd66b,0 0 13px #ba72ff}}
+@keyframes armed{to{border-left-color:#86f8ee;box-shadow:inset 2px 0 14px #70f4ed33,0 0 13px #ffce7863}}
 
 #lanes{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:8px 0;transform:skewX(-18deg)}
 #lanes i{height:5px;background:#d0e5d338}
@@ -52,11 +58,19 @@ h1 span{font-size:12px;font-weight:500;border-left:1px solid #d9e9d488;padding-l
 .score span{margin-left:auto}
 .score b{font:700 15px Consolas,monospace;color:var(--mint)}
 #combo.on{color:#ffd18b;text-shadow:0 0 8px #fabb6859}
+.race-stats:not([hidden]){display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:6px;padding-top:6px;border-top:1px solid var(--line);font:10px Consolas,monospace;color:#b1d6c8;white-space:nowrap}
+.race-stats b{display:block;font-size:14px;color:#fffdf2}
+.record{text-align:right}
+.od-meter{grid-column:1/-1;display:flex;justify-content:space-between;align-items:baseline;gap:3px;color:#8af0eb}
+.od-meter b{font-size:12px;color:#ffda91}
 
 #impactFlash{position:fixed;inset:0;pointer-events:none;z-index:5;background:radial-gradient(ellipse,#fff7df,#ffd395 75%);opacity:0}
 #eventBar{position:fixed;top:calc(8.5% + var(--safe-top));left:50%;transform:translateX(-50%);z-index:25;padding:8px 17px;pointer-events:none;white-space:nowrap;letter-spacing:.045em;font-size:14px;font-weight:700;color:var(--mint);background:#102723de;border:1px solid #bfe4ce42;border-left:3px solid currentColor;box-shadow:0 3px 15px #0e22282b;animation:arrive .18s ease-out}
 #eventBar.challenge{color:#ffd490}
 #eventBar.crash{color:#ffb798}
+#eventBar.extreme{color:#ffe298;background:linear-gradient(105deg,#482d14f5,#14282af5 70%,#134c50f2);border-color:#ffc66499;border-left-color:#ffda83;border-right:3px solid #8af6ec;letter-spacing:0;text-shadow:0 0 9px #ffba5080;box-shadow:0 2px 18px #3cf7ed40;animation:surge .22s ease-out}
+@keyframes surge{from{opacity:.5;transform:translate(-50%,-6px) scale(.93);box-shadow:0 0 22px #ffbf62ac}}
+@media(prefers-reduced-motion:reduce){.speed .overdrive,.instruments.cap-armed,#eventBar.extreme{animation:none}}
 @keyframes arrive{from{opacity:0;transform:translate(-50%,-6px)}}
 
 .weather-board{right:calc(24px + var(--safe-right));top:calc(24px + var(--safe-top));z-index:20;width:258px;padding:13px 15px 12px;background:#172722f2;border:1px solid #c6e0d04d;border-top:2px solid #b0dec2;border-radius:3px;box-shadow:0 8px 30px #071c222d}
@@ -110,6 +124,7 @@ footer{bottom:0;left:0;right:0;z-index:10;display:flex;justify-content:space-bet
 @media(max-width:1080px){
   footer{flex-wrap:wrap;row-gap:5px}
   .controls{order:1;width:100%;word-spacing:0}
+  #eventBar{left:47%;font-size:12px;padding:7px 10px;letter-spacing:0}
 }
 
 /* Mobile & compact viewport layout (portrait 390x844, landscape 844x390, touch devices) */
@@ -124,8 +139,13 @@ footer{bottom:0;left:0;right:0;z-index:10;display:flex;justify-content:space-bet
   .gear-badge{font-size:9px;padding:1px 4px}
   #lanes{margin:5px 0 0;gap:3px}
   #lanes i{height:4px}
+  .instruments:has(.race-stats:not([hidden])){width:146px;padding-inline:7px}
+  .race-stats:not([hidden]){display:flex;align-items:baseline;justify-content:space-between;gap:2px;margin-top:4px;border:0;padding:0;font-size:9px;line-height:11px}
+  .race-stats b{display:inline;font-size:inherit}
+  .race-stats .record{display:none}
 
-  .mobile-bar{display:flex;align-items:center;gap:4px;top:max(10px,var(--safe-top));right:max(10px,var(--safe-right));z-index:25}
+  .mobile-bar{display:flex;align-items:center;gap:4px;top:max(10px,var(--safe-top));right:max(10px,var(--safe-right));z-index:25;max-width:calc(100vw - 152px - max(10px,var(--safe-left)) - max(10px,var(--safe-right)))}
+  .m-btn{min-width:0}
   .m-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:42px;height:42px;padding:3px 2px;border-radius:4px;background:#122422de;border:1px solid #c6e0d042;color:#e7f2ec;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);touch-action:manipulation;user-select:none;-webkit-user-select:none}
   .m-btn svg{width:14px;height:14px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round;flex:none}
   .m-btn .m-slash{opacity:0;transition:opacity .12s ease}
@@ -137,12 +157,13 @@ footer{bottom:0;left:0;right:0;z-index:10;display:flex;justify-content:space-bet
   #mobileMute[aria-pressed=false]{opacity:.72;color:#b4c2bc}
   #mobileMute[aria-pressed=false] .m-slash{opacity:1}
 
-  .weather-board{display:none;top:calc(max(10px,var(--safe-top)) + 50px);right:max(10px,var(--safe-right));width:min(268px,calc(100vw - 20px));max-height:calc(100dvh - max(10px,var(--safe-top)) - max(10px,var(--safe-bottom)) - 62px);overflow-y:auto;padding:11px 12px 10px;z-index:35;background:#132420f5;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+  .weather-board{display:none;top:calc(max(10px,var(--safe-top)) + 66px);right:max(10px,var(--safe-right));width:min(268px,calc(100vw - 20px));max-height:calc(100dvh - max(10px,var(--safe-top)) - max(16px,var(--safe-bottom)) - 182px);overflow-y:auto;padding:11px 12px 10px;z-index:35;background:#132420f5;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
   .weather-board.open{display:block;animation:drawerIn .16s ease-out}
   .drawer-close{display:inline-flex}
   .weather-board kbd{display:none}
 
-  #eventBar{top:calc(max(10px,var(--safe-top)) + 54px);font-size:12px;padding:5px 12px;max-width:calc(100vw - 24px);overflow:hidden;text-overflow:ellipsis}
+  #eventBar{left:50%;top:calc(max(10px,var(--safe-top)) + 66px);font-size:12px;padding:5px 10px;letter-spacing:0;max-width:calc(100vw - 24px);overflow:hidden;text-overflow:ellipsis}
+  body:has(.weather-board.open) #eventBar{display:none}
 
   .touch-controls{display:flex;justify-content:space-between;align-items:flex-end;left:0;right:0;bottom:0;z-index:20;padding:0 max(14px,var(--safe-right)) max(16px,var(--safe-bottom)) max(14px,var(--safe-left));pointer-events:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
   .steer-pad,.pedal-pad{display:flex;align-items:flex-end;gap:10px;pointer-events:none}
@@ -179,16 +200,24 @@ footer{bottom:0;left:0;right:0;z-index:10;display:flex;justify-content:space-bet
   .mobile-bar{top:max(8px,var(--safe-top));right:max(10px,var(--safe-right))}
   .m-btn{width:40px;height:36px;gap:1px}
   .m-btn svg{width:13px;height:13px}
-  .weather-board{top:calc(max(8px,var(--safe-top)) + 42px);width:min(312px,calc(100vw - 20px));padding:8px 10px}
+  .weather-board{top:calc(max(8px,var(--safe-top)) + 60px);max-height:calc(100dvh - max(8px,var(--safe-top)) - max(12px,var(--safe-bottom)) - 150px);width:min(312px,calc(100vw - 20px));padding:8px 10px}
   .board-title span{font-size:14px}
   .presets{margin:6px 0}
   .presets button{min-height:26px;font-size:11px}
   .track{margin:4px 0 7px}
   .tools button{min-height:24px}
   .audio-tools,.run-tools{margin-top:4px}
-  #eventBar{top:calc(max(8px,var(--safe-top)) + 44px)}
+  #eventBar{top:calc(max(8px,var(--safe-top)) + 60px)}
   .touch-controls{padding:0 max(16px,var(--safe-right)) max(12px,var(--safe-bottom)) max(16px,var(--safe-left))}
   .steer-btn{width:66px;height:52px}
   .brake-btn{width:58px;height:54px}
   .throttle-btn{width:66px;height:84px}
+}
+
+@media(max-width:359px){
+  .mobile-bar{gap:2px}
+  .m-btn span{font-size:8px}
+  #eventBar{font-size:11px;padding:5px 6px}
+  .touch-btn{width:55px;height:52px}
+  .throttle-btn{height:72px}
 }

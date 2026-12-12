@@ -661,8 +661,8 @@ export function createPelicanBike(scene, fxScene, u) {
   const matTitanium = cel({ color: '#93a3ad', id: 0.64, finish: 2, spec: 0.85, specColor: '#eef8ff' });
   const matHeatBlue = cel({ color: '#4c65c9', id: 0.64, finish: 2, spec: 0.9, specColor: '#c6dbff', emission: '#3858e0', strength: 0.35 });
   const matExhaustBore = cel({ color: '#091015', id: 0.64, rimStrength: 0.08 });
-  const matNeonRim = cel({ color: '#96fff0', id: 0.86, emission: '#30ffe2', strength: 2.8, pulse: 0.08 });
-  const matNeonChassis = cel({ color: '#88ffee', id: 0.86, emission: '#24ffda', strength: 2.4, pulse: 0.06 });
+  const matNeonRim = cel({ color: '#96fff0', id: 0.86, emission: '#30ffe2', strength: 2.8, pulse: 0.08, neon: true });
+  const matNeonChassis = cel({ color: '#88ffee', id: 0.86, emission: '#24ffda', strength: 2.4, pulse: 0.06, neon: true });
   const matTailLight = cel({ color: '#ff8a80', id: 0.92, emission: '#ff4b42', strength: 2.2, pulse: 0.02 });
   const matHeadLamp = cel({ color: '#ecfff9', id: 0.92, emission: '#c8fff2', strength: 0.4, pulse: 0.01 });
   const matFogLamp = cel({ color: '#ffe199', id: 0.92, emission: '#ffb438', strength: 0.2, pulse: 0.01 });
@@ -1601,6 +1601,8 @@ export function createPelicanBike(scene, fxScene, u) {
   groundQuadGeo.rotateX(-Math.PI * 0.5);
 
   const matUnderglowPool = createGroundPoolFXMaterial(u, { color: '#24ffda', intensity: 0.55, falloff: 3.4, softSpan: 0.035 });
+  const jadePool = matUnderglowPool.uniforms.uColor.value.clone();
+  const violetPool = new T.Color('#a343ff'), cyanPool = new T.Color('#13dfff');
   const underglowPool = new T.Mesh(groundQuadGeo, matUnderglowPool);
   underglowPool.position.set(0, 0.045, -0.05);
   underglowPool.scale.set(1.85, 1, 2.75);
@@ -1649,7 +1651,7 @@ export function createPelicanBike(scene, fxScene, u) {
   }
 
   // --- D. Dual 3D Pulsing Ghostfire Exhaust Flames (fxBody) ---
-  const flameGeo = createFlamePlumeGeometry(0.056, 16, 16);
+  const flameGeo = createFlamePlumeGeometry(0.056, 16, 48);
   const flameEntries = exhaustNozzles.map((entry, idx) => {
     const mat = createGhostfireFlameFXMaterial(u, idx * 3.14159);
     const mesh = new T.Mesh(flameGeo, mat);
@@ -1658,6 +1660,42 @@ export function createPelicanBike(scene, fxScene, u) {
     fxBody.add(mesh);
     return { mesh, mat, nozzleMount: entry.nozzleMount, canGroup: entry.canGroup, side: entry.side };
   });
+
+  // An open, rear-facing shell. Its compression lip follows the roll of the fairing.
+  const vaporMaterial = raw(precision + `
+in vec3 position,normal;in vec2 uv;
+uniform mat4 modelViewMatrix,projectionMatrix;
+uniform mat3 normalMatrix;
+out vec2 vUv;out vec3 vEye,vNormal;
+void main(){
+  vec4 p=modelViewMatrix*vec4(position,1.);
+  vEye=-p.xyz;vNormal=normalMatrix*normal;vUv=uv;
+  gl_Position=projectionMatrix*p;
+}`, precision + fxDepth + `
+in vec2 vUv;in vec3 vEye,vNormal;
+uniform float uTime,uOverdrive,uOverdrivePulse;
+out vec4 result;
+void main(){
+  float t=vUv.y,angle=vUv.x*6.2831853;
+  float fade=smoothstep(40./130.,62./130.,uOverdrive);
+  float peak=smoothstep(95./130.,1.,uOverdrive);
+  float fres=1.-clamp(abs(dot(normalize(vNormal),normalize(vEye))),0.,1.);
+  float swirl=sin(5.*angle+uTime*6.+t*4.)+.36*sin(13.*angle-uTime*9.);
+  float ripple=.5+.5*sin(37.*t-uTime*42.+swirl*1.8);
+  float lip=abs(t-.78-.028*swirl);
+  float crest=exp(-lip*36.)+.36*exp(-abs(lip-.092)*65.);
+  float mist=smoothstep(.04,.52,t)*(1.-smoothstep(.76,1.,t));
+  float flicker=.85+.15*sin(21.*uTime+swirl)+peak*(.48+.25*sin(33.*uTime));
+  float a=fade*flicker*mist*(.045+.17*fres*fres+.33*crest)*(.56+.44*ripple);
+  vec3 tint=mix(vec3(.29,1.24,1.62),vec3(.92,.65,1.55),.5+.48*sin(angle*3.+swirl));
+  tint+=crest*vec3(.58,.74,.62)+uOverdrivePulse*vec3(1.25,.84,.14);
+  result=vec4(tint,min(.68,a)*softVisibility(.16));
+}`, u, { transparent:true, depthWrite:false, depthTest:false, blending:T.AdditiveBlending,
+    side:T.DoubleSide, forceSinglePass:true });
+  const vapor = new T.Mesh(createBeamConeGeometry(.18, 1.18, -1.75, 72), vaporMaterial);
+  vapor.position.set(0, .96, -1.18);
+  vapor.renderOrder = 5;
+  fxBody.add(vapor);
 
   // --- E. Wet Tire Water Spray / Blizzard Snow Wake Pool (96 Billboards, fxGround, Zero GC!) ---
   const SPRAY_COUNT = 96;
@@ -1762,7 +1800,7 @@ void main(){
   gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
 }`, precision + fxDepth + `
 in vec2 vUv;in float vPhase;
-uniform float uTime,uAirStrength;
+uniform float uTime,uAirStrength,uOverdrive,uOverdrivePulse;
 out vec4 result;
 void main(){
   if(uAirStrength<=.002) discard;
@@ -1772,6 +1810,7 @@ void main(){
   float a=edge*ends*wave*uAirStrength*.46*softVisibility(.10);
   if(a<=.001) discard;
   vec3 col=mix(vec3(.55,1.45,1.55),vec3(1.55,2.25,2.45),wave);
+  col+=vec3(.03,.48,.96)*uOverdrive+vec3(1.6,.89,.12)*uOverdrivePulse;
   result=vec4(clamp(col,0.,4.),clamp(a,0.,1.));
 }`, { ...u, uAirStrength: uniform(0) }, {
     transparent: true, depthWrite: false, depthTest: false, blending: T.AdditiveBlending, side: T.DoubleSide
@@ -1781,8 +1820,8 @@ void main(){
   airflowMesh.frustumCulled = false;
   fxBody.add(airflowMesh);
 
-  // --- G. 180 Velocity-Aligned HDR Golden Sparks (Burst >160, 4-Point 360° Halo Ring >200, fxBody) ---
-  const SPARK_COUNT = 180;
+  // --- G. Golden sparks and the denser OD plasma halo share one quad pool. ---
+  const SPARK_COUNT = 320;
   const sparkHeadArr = new Float32Array(SPARK_COUNT * 4 * 3);
   const sparkTailArr = new Float32Array(SPARK_COUNT * 4 * 3);
   const sparkMetaArr = new Float32Array(SPARK_COUNT * 4 * 2); // width, heat
@@ -1806,9 +1845,10 @@ void main(){
   const matSparks = raw(precision + `
 in vec3 position,aTail;in vec2 uv,aMeta;
 uniform mat4 modelViewMatrix,projectionMatrix;
-out vec2 vUv;out float vHeat;
+out vec2 vUv;out float vHeat;flat out float vIon;
 void main(){
   vUv=uv; vHeat=aMeta.y;
+  vIon=float((gl_VertexID/16)%2);
   vec4 eyeH=modelViewMatrix*vec4(position,1.);
   vec4 eyeT=modelViewMatrix*vec4(aTail,1.);
   vec2 diff=eyeH.xy-eyeT.xy;
@@ -1820,7 +1860,8 @@ void main(){
   eye.xy+=perp*uv.y*aMeta.x*taper;
   gl_Position=projectionMatrix*eye;
 }`, precision + fxDepth + `
-in vec2 vUv;in float vHeat;
+in vec2 vUv;in float vHeat;flat in float vIon;
+uniform float uOverdrive,uOverdrivePulse;
 out vec4 result;
 void main(){
   if(vHeat<=.002) discard;
@@ -1829,6 +1870,10 @@ void main(){
   float core=pow(clamp(across,0.,1.),1.35)*along;
   vec3 tailCol=vec3(2.9,.95,.14);
   vec3 hotCol=vec3(4.6,3.4,1.35);
+  float plasma=smoothstep(20./130.,60./130.,uOverdrive);
+  tailCol=mix(tailCol,mix(vec3(3.7,1.58,.26),vec3(.03,1.38,3.4),vIon),plasma);
+  hotCol=mix(hotCol,mix(vec3(4.9,4.45,3.6),vec3(.64,3.6,5.2),vIon),plasma);
+  hotCol+=uOverdrivePulse*vec3(1.6,1.4,.75);
   vec3 col=mix(tailCol,hotCol,smoothstep(.25,.95,vUv.x)*across)*(.65+1.25*vHeat);
   float a=clamp(core*vHeat,0.,1.)*softVisibility(.06);
   if(a<=.001) discard;
@@ -2237,13 +2282,14 @@ void main(){
   function updateAirflowStreaks(time, speedKmh, latSlip) {
     const strength = smoothstep(158, 205, speedKmh);
     const rush = smoothstep(160, 220, speedKmh);
-    matAirflow.uniforms.uAirStrength.value = strength * (1 + .26 * rush);
+    const phantom = smoothstep(310, 350, speedKmh);
+    matAirflow.uniforms.uAirStrength.value = strength * (1 + .26 * rush + .65 * phantom);
     airflowMesh.visible = strength > 0.003;
     if (!airflowMesh.visible) return;
 
     const headY = headGroup.position.y + 0.08;
     const headZ = headGroup.position.z + 0.04;
-    const ribbonLen = lerp(1.55, 2.75, strength) + .48 * rush;
+    const ribbonLen = lerp(1.55, 2.75, strength) + .48 * rush + 1.42 * phantom;
 
     for (let s = 0; s < STREAK_COUNT; s++) {
       const side = (s % 2 === 0) ? -1 : 1;
@@ -2345,8 +2391,11 @@ void main(){
     }
   }
 
-  // Update 180 HDR golden sparks (>160 intermittent burst, >200 4-point 360° rotating wheel spark halos).
+  // Keep the original ring budget below 240 km/h.
   function updateSparksPool(dt, time, speedKmh, latSlip) {
+    const capacity = speedKmh > 240 ? SPARK_COUNT : 180;
+    sparkCursor %= capacity;
+    sparkGeo.setDrawRange(0, capacity * 6);
     if (speedKmh > 200) sparkMode = 'continuous';
     else if (speedKmh > 160) sparkMode = 'burst';
     else sparkMode = 'off';
@@ -2364,7 +2413,7 @@ void main(){
           while (sparkSpawnAcc >= 1) {
             sparkSpawnAcc -= 1;
             const idx = sparkCursor;
-            sparkCursor = (sparkCursor + 1) % SPARK_COUNT;
+            sparkCursor = (sparkCursor + 1) % capacity;
             skX[idx] = (rand() - 0.5) * 0.16;
             skY[idx] = 0.025 + rand() * 0.04;
             skZ[idx] = REAR_AXLE_Z + 0.06 + (rand() - 0.5) * 0.14;
@@ -2380,12 +2429,12 @@ void main(){
       } else {
         // >200 km/h: 4 rotating emitters (front rim, front tire edge, rear rim, rear tire edge) 360° golden spark halo!
         const spray = smoothstep(200, 220, speedKmh);
-        const rate = lerp(445, 740, spray);
+        const rate = lerp(445, 740, spray) + 625 * smoothstep(240, 335, speedKmh);
         sparkSpawnAcc = Math.min(sparkSpawnAcc + rate * dt, 24);
         while (sparkSpawnAcc >= 1) {
           sparkSpawnAcc -= 1;
           const idx = sparkCursor;
-          sparkCursor = (sparkCursor + 1) % SPARK_COUNT;
+          sparkCursor = (sparkCursor + 1) % capacity;
           const emitter = idx & 3; // 0: front rim, 1: front tire, 2: rear rim, 3: rear tire
           const isFront = emitter < 2;
           const isRim = (emitter & 1) === 0;
@@ -2527,6 +2576,12 @@ void main(){
   // Update exhaust ghostfire flames, wheel/chassis neon breathing & brake light surge.
   function updateLightsAndFlames(time, speedKmh, braking, weatherState) {
     const speedNorm = clamp(speedKmh / 220, 0, 1);
+    const od = clamp((speedKmh - 220) / 130, 0, 1);
+    const ion = smoothstep(220, 270, speedKmh);
+    const vaporScale = smoothstep(260, 350, speedKmh);
+    vapor.visible = speedKmh > 260;
+    const span = .86 + .46 * vaporScale + .026 * Math.sin(time * 23);
+    vapor.scale.set(span, span, 1 + .33 * vaporScale);
     const turbo = smoothstep(155, 212, speedKmh);
     const wet = weatherState?.wet ?? 0;
     const lamps = weatherState?.lamps ?? 0.5;
@@ -2534,12 +2589,13 @@ void main(){
 
     // Ghostfire wheel rim & chassis underglow neon pulse accelerates with speed!
     const neonFreq = 3.2 + speedNorm * 14.0;
-    const neonWave = 0.85 + 0.15 * Math.sin(time * neonFreq);
+    const neonWave = 0.85 + 0.15 * Math.sin(time * neonFreq) + ion * (.26 + .10 * Math.sin(time * 31));
     const nightBoost = 0.72 + 0.48 * lamps + 0.22 * wet;
     const dayGroundAtten = lerp(1.0, 0.25, day);
     matNeonRim.uniforms.uGlow.value = (2.1 + 2.5 * speedNorm + 0.9 * turbo) * neonWave * nightBoost;
     matNeonChassis.uniforms.uGlow.value = (1.7 + 1.8 * speedNorm) * neonWave * nightBoost;
     matUnderglowPool.uniforms.uIntensity.value = (0.34 + 0.34 * speedNorm + 0.24 * lamps) * neonWave * dayGroundAtten;
+    matUnderglowPool.uniforms.uColor.value.lerpColors(violetPool, cyanPool, .5 + .5 * Math.sin(time * 10)).lerp(jadePool, 1 - ion);
 
     // Taillight glows steady coral-red and rockets into intense HDR brake flare when braking!
     matTailLight.uniforms.uGlow.value = braking ? 7.8 : (2.1 + 1.1 * lamps + 0.6 * turbo);
@@ -2552,8 +2608,8 @@ void main(){
     const rush = smoothstep(160, 220, speedKmh);
     const pulse = lerp(.90 + .14 * Math.sin(time * 21),
       .96 + .13 * Math.sin(time * 32) + .055 * Math.sin(time * 47), spool);
-    const flameLen = (lerp(.18, .52, cruise) + spool * 1.14 + rush * 1.06) * pulse;
-    const flameRad = lerp(.75, 1.46, turbo);
+    const flameLen = (lerp(.18, .52, cruise) + spool * 1.14 + rush * 1.06 + .85 * ion + .9 * od) * pulse;
+    const flameRad = lerp(.75, 1.46, turbo) + .24 * ion + .21 * od;
     const flameIntensity = (lerp(.28, .62, cruise) + .44 * spool + .68 * rush) * (1 + rush * (pulse - .96) * .63);
 
     for (let i = 0; i < flameEntries.length; i++) {
@@ -2590,7 +2646,7 @@ void main(){
 
   function update(dt, time, speedKmh, laneVelocity = 0, braking = false, weatherState = null) {
     const safeDt = Math.max(0, Number.isFinite(dt) ? dt : 0);
-    const safeSpeed = clamp(Number.isFinite(speedKmh) ? speedKmh : 0, 0, 220);
+    const safeSpeed = clamp(Number.isFinite(speedKmh) ? speedKmh : 0, 0, 350);
     const safeLat = Number.isFinite(laneVelocity) ? laneVelocity : 0;
     const windVal = weatherState?.wind ?? 0.2;
     lastSpeed = safeSpeed;
@@ -2640,7 +2696,7 @@ void main(){
     // 5. Re-lock 2-bone IK wings onto handlebar grips after torso tuck
     updateWingsIK();
 
-    // 6. Smart headlights, dual ghostfire flames, airflow streaks, wet/snow wake & 180 sparks
+    // 6. Smart headlights, dual ghostfire flames, airflow streaks, wet/snow wake & sparks
     updateHeadlights(safeDt, weatherState);
     updateLightsAndFlames(time, safeSpeed, !!braking, weatherState);
     updateAirflowStreaks(time, safeSpeed, smoothLaneVel);

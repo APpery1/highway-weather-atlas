@@ -16,7 +16,7 @@
       <div class="station"><i></i> HIGHWAY ATLAS <span>/</span> NO. 01</div>
       <h1>高架环游<span>全天候观测台</span></h1>
       <div class="telemetry"><b id="fps">··</b> FPS <span>／</span> <b id="simStatus">巡航</b></div>
-      <div class="instruments">
+      <div class="instruments" id="instruments">
         <label class="speed">
           <output id="speedValue" for="speed">090</output>
           <span>KM/H</span>
@@ -28,6 +28,11 @@
         </div>
         <div class="route"><span id="section">观景高架</span><span><b id="distance">0.00</b> KM</span></div>
         <div class="score">擦肩 <b id="nearMiss">0</b><span>连击</span><b id="combo">×0</b></div>
+        <div class="race-stats" id="raceStats" hidden>
+          <span>SCORE <b id="score">0</b></span>
+          <span class="record">BEST <b id="bestScore">0</b></span>
+          <span class="od-meter">OD <b id="overdrive">×0/13 · 220</b></span>
+        </div>
       </div>
     </header>
 

@@ -5,14 +5,15 @@ const CHUNK_LENGTH = 40;
 const WHEELBASE_M = 1.48;
 const UPSHIFT_KMH = [42, 78, 115, 152, 188];
 const DOWNSHIFT_KMH = [38, 73, 109, 145, 180];
-// [minSpeed, maxSpeed, rpmFloor, rpmCeil] per gear 1..6
+// [minSpeed, maxSpeed, rpmFloor, rpmCeil] per gear 1..6 and OD
 const GEAR_CURVE = [
   [0, 42, 0.12, 0.94],
   [38, 78, 0.38, 0.95],
   [73, 115, 0.43, 0.96],
   [109, 152, 0.47, 0.96],
   [145, 188, 0.51, 0.97],
-  [180, 220, 0.55, 1.0]
+  [180, 220, 0.55, 1.0],
+  [220, 350, 0.72, 1.0]
 ];
 
 const EMPTY_WEATHER = Object.freeze({
@@ -207,6 +208,8 @@ export function createSoundEngine() {
   let intakeGain = null;
   let windFilter = null;
   let windGain = null;
+  let turbo = null, turboGain = null, ramFilter = null, ramGain = null;
+  const dodgeVoices = [];
   let rainFilter = null;
   let rainGain = null;
   let sprayFilter = null;
@@ -368,6 +371,34 @@ export function createSoundEngine() {
     oscHarm.start();
     oscSub.start();
     loopingSources.push(oscFund, oscHarm, oscSub);
+
+    // Continuous turbine and low shearing air; both fade out below OD.
+    turbo = ctx.createOscillator();
+    turbo.type = 'sine';
+    turboGain = ctx.createGain();
+    turboGain.gain.value = 0;
+    turbo.connect(turboGain);
+    turboGain.connect(engineBus);
+    turbo.start(); loopingSources.push(turbo);
+    ramFilter = ctx.createBiquadFilter();
+    ramFilter.type = 'lowpass';
+    ramFilter.Q.value = 2.2;
+    ramGain = ctx.createGain();
+    ramGain.gain.value = 0;
+    ramFilter.connect(ramGain);
+    ramGain.connect(dryBus);
+    makeLoop(brownBuf, ramFilter);
+
+    // Two bell partials, a sub drop, three chord tones and a compressor sweep.
+    for (let i = 0; i < 7; i++) {
+      const osc = ctx.createOscillator(), g = ctx.createGain();
+      osc.type = i === 1 || i === 3 ? 'triangle' : 'sine';
+      g.gain.value = 0;
+      osc.connect(g); g.connect(dryBus);
+      if (i !== 2) g.connect(reverbSend);
+      osc.start(); loopingSources.push(osc);
+      dodgeVoices.push({ hz: osc.frequency, gain: g.gain });
+    }
 
     // 2. 6-weather ambient noise beds (all zero-alloc continuous loops)
     windFilter = ctx.createBiquadFilter();
@@ -655,6 +686,8 @@ export function createSoundEngine() {
       return;
     }
     const prevGear = gear;
+    if (speedKmh > 220) gear = 7;
+    else if (gear === 7) gear = 6;
     while (gear < 6 && speedKmh >= UPSHIFT_KMH[gear - 1]) gear++;
     while (gear > 1 && speedKmh < DOWNSHIFT_KMH[gear - 2]) gear--;
     if (gear > prevGear) shiftDipTimer = 0.055;
@@ -673,7 +706,7 @@ export function createSoundEngine() {
 
     const s = state || null;
     const rawSpeed = s && Number.isFinite(s.speedKmh) ? s.speedKmh : 0;
-    const speedKmh = clamp(rawSpeed, 0, 220);
+    const speedKmh = clamp(rawSpeed, 0, 350);
     const throttle = s && s.throttle ? 1 : 0;
     const braking = s && s.braking ? 1 : 0;
     const crashing = !!(s && s.crashing);
@@ -723,7 +756,12 @@ export function createSoundEngine() {
     if (!ctx) return;
 
     const now = ctx.currentTime;
-    const speedNorm = speedKmh / 220;
+    const speedNorm = Math.min(1, speedKmh / 220);
+    const od = crashing ? 0 : Math.max(0, (speedKmh - 220) / 130);
+    turbo.frequency.setTargetAtTime(840 + od * (870 + 165 * throttle) + 28 * rpmNorm, now, .085);
+    turboGain.gain.setTargetAtTime(od * (.018 + .009 * throttle), now, .065);
+    ramFilter.frequency.setTargetAtTime(160 + od * 360, now, .08);
+    ramGain.gain.setTargetAtTime(.24 * od, now, .09);
 
     // 1. Update motorcycle oscillators & exhaust formants
     const idlePulse = speedKmh < 3 ? Math.sin(simClock * 22) * 1.4 : 0;
@@ -859,6 +897,36 @@ export function createSoundEngine() {
     subGain.connect(pan);
     sub.start(now + 0.04);
     sub.stop(now + 2.55);
+  }
+
+  function sweep(index, at, from, to, peak, attack, duration) {
+    const { hz, gain } = dodgeVoices[index];
+    hz.cancelScheduledValues(at);
+    hz.setValueAtTime(from, at);
+    hz.exponentialRampToValueAtTime(to, at + duration);
+    gain.cancelScheduledValues(at);
+    gain.setValueAtTime(.0001, at);
+    gain.linearRampToValueAtTime(peak, at + attack);
+    gain.exponentialRampToValueAtTime(.0001, at + duration);
+    gain.linearRampToValueAtTime(0, at + duration + .005);
+  }
+
+  function playDodge(tier = 'safe') {
+    if (!canEmit()) return;
+    const at = ctx.currentTime + .004, root = tier === 'close' ? 880 : 659.25;
+    sweep(0, at, root, root * 1.03, .10, .006, .23);
+    sweep(1, at + .043, root * 1.5, root * 1.53, .055, .005, .18);
+  }
+
+  function playExtremeDodge(stacks = 0) {
+    if (!canEmit()) return;
+    const at = ctx.currentTime + .004, od = clamp(stacks, 0, 13) / 13;
+    const root = 440 * (1 + .5 * od);
+    sweep(2, at, 103, 18, .34, .006, .31);
+    sweep(3, at + .012, root, root * 1.10, .105, .012, .46);
+    sweep(4, at + .049, root * 1.25, root * 1.375, .082, .01, .43);
+    sweep(5, at + .083, root * 1.5, root * 1.65, .072, .009, .52);
+    sweep(6, at, 360, 1930 + od * 680, .048, .13, .40);
   }
 
   function playNearMiss(relSpeedKmh = 60, combo = 1) {
@@ -1022,14 +1090,13 @@ export function createSoundEngine() {
     syncRadioGain();
   }
 
-  function getState() {
-    return {
-      audioUnlocked,
-      audioMuted,
-      radioEnabled,
-      gear,
-      rpmNorm
-    };
+  function getState(out = {}) {
+    out.audioUnlocked = audioUnlocked;
+    out.audioMuted = audioMuted;
+    out.radioEnabled = radioEnabled;
+    out.gear = gear;
+    out.rpmNorm = rpmNorm;
+    return out;
   }
 
   function dispose() {
@@ -1045,6 +1112,7 @@ export function createSoundEngine() {
       }
     }
     loopingSources.length = 0;
+    dodgeVoices.length = 0;
     if (masterGain) {
       try {
         masterGain.disconnect();
@@ -1069,6 +1137,8 @@ export function createSoundEngine() {
     setPaused,
     update,
     playThunder,
+    playDodge,
+    playExtremeDodge,
     playNearMiss,
     playLaneChange,
     playExplosion,

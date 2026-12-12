@@ -35,6 +35,11 @@ export function createHUD(actions) {
   const sectionEl = $('section');
   const nearMissEl = $('nearMiss');
   const comboEl = $('combo');
+  const instruments = $('instruments');
+  const raceStats = $('raceStats');
+  const scoreEl = $('score');
+  const bestEl = $('bestScore');
+  const overdriveEl = $('overdrive');
   const fpsEl = $('fps');
   const simStatusEl = $('simStatus');
   const shotNumberEl = $('shotNumber');
@@ -294,17 +299,28 @@ export function createHUD(actions) {
     }
 
     const roundedSpeed = Math.round(vm.speed);
+    const od = vm.speed > 220;
+    instruments.classList.toggle('cap-armed', vm.isAtCurrentCap);
+    raceStats.hidden = !isChallenge;
+    if (isChallenge) {
+      scoreEl.textContent = String(vm.score);
+      bestEl.textContent = String(vm.bestScore);
+      overdriveEl.textContent = `×${vm.overdriveStacks}/13 · ${vm.currentMaxSpeed}`;
+    }
     if (speedInput) {
       speedInput.disabled = isCrashing;
+      speedInput.max = String(vm.currentMaxSpeed);
       speedInput.value = String(roundedSpeed);
     }
     if (speedValue) {
       speedValue.textContent = String(roundedSpeed).padStart(3, '0');
-      speedValue.classList.toggle('fast', vm.speed > 160);
+      speedValue.classList.toggle('fast', vm.speed > 160 && !od);
+      speedValue.classList.toggle('overdrive', od);
     }
     if (gearBadge) {
-      gearBadge.textContent = `G${vm.gear || 1}`;
-      gearBadge.classList.toggle('fast', vm.speed > 160);
+      gearBadge.textContent = od ? 'OD' : `G${vm.gear || 1}`;
+      gearBadge.classList.toggle('fast', vm.speed > 160 && !od);
+      gearBadge.classList.toggle('overdrive', od);
     }
 
     if (nearMissEl) nearMissEl.textContent = String(vm.nearMissCount);
@@ -317,6 +333,7 @@ export function createHUD(actions) {
       eventBar.hidden = !vm.eventActive;
       eventBar.classList.toggle('crash', isCrashing);
       eventBar.classList.toggle('challenge', isChallenge);
+      eventBar.classList.toggle('extreme', !isCrashing && vm.eventActive && vm.eventGrade === 'extreme');
       if (!eventBar.hidden) {
         eventBar.textContent = isCrashing
           ? `碰撞 · ${vm.crashRemaining.toFixed(1)} s 后恢复`

@@ -26,6 +26,10 @@ if (debug) {
   on(window, 'unhandledrejection', () => pageErrors++);
 }
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const BASE_MAX_SPEED = 220;
+const OVERDRIVE_STEP_KMH = 10;
+const OVERDRIVE_ACCEL_STEP = .05;
+const MAX_OVERDRIVE_STACKS = 13;
 
 function boot() {
   const canvas = $('observatory');
@@ -41,9 +45,9 @@ function boot() {
   const sound = createSoundEngine();
 
   const shots = [
-    { eye: [.95, 2.05, 5.15], focus: [-.08, 1.32, -8.5], fov: 48, maxFov: 66, drop: .22, label: '追尾纵深' },
-    { eye: [3.95, 1.48, 2.35], focus: [-.15, 1.08, -.55], fov: 41, maxFov: 50, drop: 0, label: '电影侧后方' },
-    { eye: [1.55, .72, 3.65], focus: [.18, 1.15, -6], fov: 58, maxFov: 72, drop: .14, label: '低机位狂飙' }
+    { eye: [.95, 2.05, 5.15], focus: [-.08, 1.32, -8.5], fov: 48, maxFov: 66, odFov: 75, drop: .22, label: '追尾纵深' },
+    { eye: [3.95, 1.48, 2.35], focus: [-.15, 1.08, -.55], fov: 41, maxFov: 50, odFov: 56, drop: 0, label: '电影侧后方' },
+    { eye: [1.55, .72, 3.65], focus: [.18, 1.15, -6], fov: 58, maxFov: 72, odFov: 80, drop: .14, label: '低机位狂飙' }
   ];
   const themeNames = { open: '观景高架', cableBridge: '云江斜拉桥', barrier: '弧形声屏障' };
 
@@ -53,6 +57,10 @@ function boot() {
   let jointTime = -Infinity;
   let gameMode = 'casual', crashing = false, crashElapsed = 0, invulnerability = 0, culprit = 0;
   let collisionCount = 0, nearMissCount = 0, combo = 0, bestCombo = 0, comboUntil = 0;
+  let score = 0, bestScore = 0, extremeDodgeCount = 0, lastDodgeGrade = '';
+  let overdriveStacks = 0, overdrivePulse = 0, currentMaxSpeed = BASE_MAX_SPEED, accelMultiplier = 1;
+  let eventGrade = '', fovRelease = 0;
+  const pendingDodge = { serial: 0, ttc: 0, gap: 0, wasAtCap: false, speedAtStart: 0, expiresAt: 0 };
   let eventText = '', eventUntil = 0, flashLevel = 0;
   let prevFlash = 0, lastThunderTime = -10;
   const flash = $('impactFlash');
@@ -90,6 +98,7 @@ function boot() {
     targetLane,
     nearMissCount,
     combo,
+    score, bestScore, overdriveStacks, currentMaxSpeed, isAtCurrentCap: false, eventGrade,
     eventText,
     eventActive: false,
     fps,
@@ -113,19 +122,42 @@ function boot() {
 
   function setWeather(key, instant = false) { machine.setWeather(key, instant); dirty = true; }
   function setPainterly(enabled) { painterly = !!enabled; pipeline.setPainterly(painterly); dirty = true; }
+  function isAtCurrentCap() {
+    return gameMode === 'challenge' && !crashing && speed >= currentMaxSpeed - 1;
+  }
+  function applyStacks(stacks) {
+    overdriveStacks = gameMode === 'challenge' ? clamp(Math.trunc(stacks), 0, MAX_OVERDRIVE_STACKS) : 0;
+    currentMaxSpeed = BASE_MAX_SPEED + overdriveStacks * OVERDRIVE_STEP_KMH;
+    accelMultiplier = 1 + overdriveStacks * OVERDRIVE_ACCEL_STEP;
+    speed = Math.min(speed, currentMaxSpeed);
+    dirty = true;
+  }
+  function clearOverdrive() {
+    pendingDodge.serial = overdrivePulse = combo = comboUntil = 0;
+    eventGrade = '';
+    applyStacks(0);
+  }
+  function clearScore() {
+    clearOverdrive();
+    score = extremeDodgeCount = 0;
+    lastDodgeGrade = '';
+  }
   function setSpeed(kmh) {
-    if (!crashing && Number.isFinite(kmh)) speed = clamp(kmh, 0, 220);
+    if (!crashing && Number.isFinite(kmh)) speed = clamp(kmh, 0, currentMaxSpeed);
     syncAudioFrame();
     sound.update(0, audioFrame);
     dirty = true;
   }
-  function notify(message, duration = 1.55) {
-    eventText = message; eventUntil = time + duration; dirty = true;
+  function notify(message, duration = 1.55, grade = '') {
+    eventText = message; eventGrade = grade; eventUntil = time + duration; dirty = true;
   }
   function setMode(mode) {
     if (mode === gameMode) return;
     traffic.reset(mode, distanceS); gameMode = mode;
-    combo = comboUntil = 0;
+    // Apply the hard cap immediately, ease the extra angle out over a few frames.
+    fovRelease = T.MathUtils.smoothstep(speed, BASE_MAX_SPEED, 350);
+    clearScore();
+    syncAudioFrame(); sound.update(0, audioFrame);
     notify(mode === 'casual' ? '休闲模式 · 自由巡航' : '挑战模式 · 高速穿插');
   }
   function toggleMode() { setMode(gameMode === 'casual' ? 'challenge' : 'casual'); }
@@ -145,6 +177,7 @@ function boot() {
   }
   function resetRun() {
     jointTime = -Infinity;
+    clearScore(); fovRelease = 0;
     hud.clearInputs(); braking = throttling = crashing = false; explosion.reset();
     crashElapsed = invulnerability = culprit = collisionCount = nearMissCount = combo = bestCombo = comboUntil = 0;
     distanceS = laneVelocity = lean = steer = accumulator = 0; lane = targetLane = shotSide = 1; speed = 90;
@@ -170,6 +203,7 @@ function boot() {
   }
   function teleport(metres) {
     if (!Number.isFinite(metres)) throw new RangeError('Invalid distance');
+    pendingDodge.serial = 0;
     jointTime = -Infinity;
     distanceS = metres; traffic.reset(gameMode, distanceS); resetInterpolation(); syncTrack();
     syncAudioFrame(); sound.update(0, audioFrame);
@@ -180,10 +214,12 @@ function boot() {
     if (crashing) return;
     const nextLane = clamp(Math.round(index), 0, LANE_COUNT - 1);
     if (!instant && nextLane !== targetLane) {
+      captureDodge();
       sound.playLaneChange(Math.sign(nextLane - targetLane));
     }
     targetLane = nextLane; dirty = true;
     if (instant) {
+      pendingDodge.serial = 0;
       lane = targetLane; laneVelocity = lean = steer = 0; shotSide = lane < 1.5 ? 1 : -1;
       resetInterpolation(); syncTrack(); draw();
     }
@@ -191,6 +227,8 @@ function boot() {
   function cameraPose(laneNow, roll, renderTime) {
     const { pos, tangent, right, up } = view, shot = shots[preset], eye = shot.eye, aim = shot.focus;
     const rush = T.MathUtils.smoothstep(speed, 115, 220);
+    const od = T.MathUtils.smoothstep(speed, BASE_MAX_SPEED, 350);
+    const kick = T.MathUtils.smoothstep(overdrivePulse, .25, 1);
     const narrow = clamp((1.15 - camera.aspect) / .72, 0, 1);
     // Keep the eye inside the parapet, trading lateral reach for trailing distance.
     const side = preset === 0 ? 1 : shotSide, x = laneOffset(laneNow);
@@ -199,18 +237,19 @@ function boot() {
     let height = eye[1] - rush * shot.drop;
     if (!paused && !crashing && speed > 110) {
       height += rush * rush * (.010 * Math.sin(renderTime * 87) + .007 * Math.sin(renderTime * 139));
+      height += od * (.004 * Math.sin(renderTime * 112) + .003 * Math.cos(renderTime * 73));
       const phase = (renderTime - jointTime) / .09;
       if (phase >= 0 && phase < 1) {
         height += .025 * Math.cos(phase * 5.1) * (1 - phase) ** 2;
       }
     }
-    camera.position.copy(pos).addScaledVector(right, lateral).addScaledVector(up, height).addScaledVector(tangent, -back);
+    camera.position.copy(pos).addScaledVector(right, lateral).addScaledVector(up, height).addScaledVector(tangent, -back + .09 * kick);
     focus.copy(pos).addScaledVector(right, aim[0] * side).addScaledVector(up, aim[1]).addScaledVector(tangent, -aim[2]);
     camera.up.copy(up); camera.lookAt(focus);
     camera.position.add(explosion.getCameraShake());
     camera.rotateY(yaw); camera.rotateX(-pitch);
     camera.rotateZ(preset === 0 ? roll * (.14 + .11 * rush) + right.y * .46 * rush : roll * .06);
-    camera.fov = T.MathUtils.lerp(shot.fov, shot.maxFov, rush);
+    camera.fov = T.MathUtils.lerp(shot.fov, shot.maxFov, rush) + (shot.odFov - shot.maxFov) * Math.max(od, fovRelease) + 1.65 * kick;
     camera.updateProjectionMatrix();
   }
   function setCamera(index) {
@@ -252,7 +291,7 @@ function boot() {
   });
 
   function syncHud() {
-    const audioInfo = sound.getState();
+    sound.getState(hudView);
     hudView.weatherKey = s.weatherKey;
     hudView.weatherDescription = s.description;
     hudView.transitioning = s.transitioning;
@@ -270,14 +309,17 @@ function boot() {
     hudView.targetLane = targetLane;
     hudView.nearMissCount = nearMissCount;
     hudView.combo = combo;
+    hudView.score = Math.round(score);
+    hudView.bestScore = bestScore;
+    hudView.overdriveStacks = overdriveStacks;
+    hudView.currentMaxSpeed = currentMaxSpeed;
+    hudView.isAtCurrentCap = isAtCurrentCap();
+    hudView.eventGrade = eventGrade;
     hudView.eventText = eventText;
     hudView.eventActive = crashing || time < eventUntil;
     hudView.fps = fps;
     hudView.cameraPreset = preset;
     hudView.cameraLabel = shots[preset].label;
-    hudView.audioMuted = audioInfo.audioMuted;
-    hudView.radioEnabled = audioInfo.radioEnabled;
-    hudView.gear = audioInfo.gear;
     hud.sync(hudView);
   }
 
@@ -285,7 +327,9 @@ function boot() {
     const inputs = hud.getInputs();
     throttling = inputs.throttle;
     braking = inputs.brake;
-    speed = clamp(speed + stepSize * (braking ? -42 : throttling ? 28 : 0), 0, 220);
+    const wasArmed = isAtCurrentCap(), wasOD = speed > BASE_MAX_SPEED;
+    speed = clamp(speed + stepSize * (braking ? -42 : throttling ? 28 * accelMultiplier : 0), 0, currentMaxSpeed);
+    if (wasArmed !== isAtCurrentCap() || wasOD !== (speed > BASE_MAX_SPEED)) dirty = true;
     distanceS += speed * stepSize / 3.6;
     // Timestamp the actual crossing within this fixed tick, not the next rendered frame.
     const joint = Math.floor(distanceS / 40) * 40;
@@ -301,6 +345,70 @@ function boot() {
     steer += (desiredSteer - steer) * .28;
   }
 
+  // Bind to the actual lane and the car's lifetime, not its reusable pool slot.
+  function captureDodge() {
+    const cars = traffic.slots;
+    let nearest = null, gap = Infinity, closing = 0;
+    for (let i = 0; i < cars.length; i++) {
+      const v = cars[i];
+      if (!v.active || Math.abs(v.lane - lane) >= .56) continue;
+      const d = v.s - v.spec.length * .5 - (distanceS + 1.15);
+      const vRel = speed / 3.6 - v.v;
+      if (d > 0 && d < gap && vRel > 2.5) {
+        nearest = v; gap = d; closing = vRel;
+      }
+    }
+    const p = pendingDodge;
+    p.serial = 0;
+    if (!nearest || (gap / closing > 1.20 && gap > 34)) return;
+    p.serial = nearest.serial; p.gap = gap; p.ttc = gap / closing;
+    p.wasAtCap = isAtCurrentCap(); p.speedAtStart = speed; p.expiresAt = time + 1.35;
+  }
+
+  function settleDodge() {
+    const p = pendingDodge;
+    if (!p.serial) return;
+    if (time > p.expiresAt + 1e-9) { p.serial = 0; return; }
+    const cars = traffic.slots;
+    for (let i = 0; i < cars.length; i++) {
+      const v = cars[i];
+      if (!v.active || v.serial !== p.serial) continue;
+      if (Math.abs(lane - v.lane) <= .62 || v.s - distanceS > 4.5) return;
+      p.serial = 0;
+      const challenge = gameMode === 'challenge';
+      const tight = p.ttc <= .38 || p.gap <= 9.5;
+      const extreme = challenge && p.wasAtCap && tight;
+      const close = p.ttc <= .68 || p.gap <= 18;
+      if (!close && p.ttc > 1.15 && p.gap > 32) return;
+      const speedMult = Math.max(1, p.speedAtStart / 110);
+      const comboMult = 1 + Math.min(combo, 12) * .15;
+      const pts = Math.round((extreme ? 1500 : close ? 560 : 220) * speedMult * comboMult);
+      if (challenge) score += pts;
+      if (close) {
+        combo++; comboUntil = time + 4.8;
+        bestCombo = Math.max(bestCombo, combo);
+      }
+      lastDodgeGrade = extreme ? 'extreme' : close ? 'close' : 'safe';
+      if (extreme) {
+        extremeDodgeCount++;
+        if (overdriveStacks < MAX_OVERDRIVE_STACKS) {
+          applyStacks(overdriveStacks + 1);
+          if (throttling && !braking) speed = Math.min(currentMaxSpeed, speed + 3.5);
+        }
+        overdrivePulse = 1;
+        sound.playExtremeDodge(overdriveStacks);
+        notify(`【极限避让】过载 ×${overdriveStacks} · 上限 ${currentMaxSpeed} KM/H (+${pts})`, 1.85, 'extreme');
+      } else {
+        sound.playDodge(lastDodgeGrade);
+        const label = close ? '惊险避让' : '安全避让';
+        const hint = tight && !p.wasAtCap ? '满速可触发极限避让 ' : '';
+        notify(challenge ? `${label} · ${hint}+${pts}` : label, 1.45, lastDodgeGrade);
+      }
+      return;
+    }
+    p.serial = 0;
+  }
+
   function checkEncounters() {
     const cars = traffic.slots;
     // Resolve impacts first, so a simultaneous adjacent pass cannot award a combo.
@@ -310,13 +418,15 @@ function boot() {
         if (!sweptOverlap(v.prevS - previousS, v.s - distanceS, v.prevLane - previousLane, v.lane - lane,
           1.15 + v.spec.length * .5, .26 + .33)) continue;
         culprit = v.serial; crashing = true; crashElapsed = 0; collisionCount++;
-        hud.clearInputs(); braking = throttling = false; speed = laneVelocity = lean = steer = combo = comboUntil = 0;
+        hud.clearInputs(); braking = throttling = false; speed = laneVelocity = lean = steer = fovRelease = 0;
+        clearOverdrive();
         resetInterpolation();
         explosion.trigger(track.pos, track.right, track.up, track.tangent);
         sound.playExplosion();
         dirty = true; return;
       }
     }
+    settleDodge();
     for (let i = 0; i < cars.length; i++) {
       const v = cars[i]; if (!v.active) continue;
       const before = v.prevS - previousS, now = v.s - distanceS;
@@ -324,11 +434,17 @@ function boot() {
       if (speed <= 100 || v.passed || before < 0 || now >= before || now >= 3.4) continue;
       const separation = Math.abs(lane - v.lane);
       if (separation < .60 || separation > 1.38) continue;
-      v.passed = true; nearMissCount++; combo++; comboUntil = time + 4.2;
+      v.passed = true; nearMissCount++; combo++; comboUntil = Math.max(comboUntil, time + 4.2);
+      if (gameMode === 'challenge') score += Math.round(220 * combo * Math.max(1, speed / 120));
       bestCombo = Math.max(bestCombo, combo);
       const relSpeedKmh = Math.max(0, speed - v.v * 3.6);
       sound.playNearMiss(relSpeedKmh, combo);
-      notify(`擦肩超车 ×${combo} · 差速 +${Math.round(relSpeedKmh)} KM/H`, 1.28);
+      if (!eventGrade || time >= eventUntil) notify(`擦肩超车 ×${combo} · 差速 +${Math.round(relSpeedKmh)} KM/H`, 1.28);
+      dirty = true;
+    }
+    if (gameMode === 'challenge') {
+      score += stepSize * speed * (1 + overdriveStacks * .14) * .45;
+      bestScore = Math.max(bestScore, Math.round(score));
     }
   }
 
@@ -341,6 +457,8 @@ function boot() {
 
   function tick() {
     resetInterpolation(); time += stepSize;
+    overdrivePulse = Math.max(0, overdrivePulse - stepSize / .24);
+    fovRelease = Math.max(0, fovRelease - stepSize / .2);
     if (combo && time + 1e-9 >= comboUntil) { combo = 0; dirty = true; }
     if (!crashing) drive();
     syncTrack();
@@ -389,7 +507,7 @@ function boot() {
     bike.root.visible = bike.fxBody.visible = bike.fxGround.visible = bike.fxHead.visible = visible;
     const light = explosion.getFlashAmount();
     if (flashLevel !== light) { flashLevel = light; flash.style.opacity = String(light); }
-    syncWeather(u, s, time, speed);
+    syncWeather(u, s, time, speed, overdrivePulse);
     if (!ticked) {
       bike.update(0, time, speed, laneVelocity, braking, s);
       syncAudioFrame();
@@ -440,6 +558,8 @@ function boot() {
       distanceS, lane, targetLane, sectionTheme: track.zone, activeViaductChunks: activeChunks, recenterCount, seamMaxError,
       gameMode, activeTraffic: traffic.active, trafficMax: traffic.max, trafficAvoidances: traffic.avoidances,
       crashing, crashElapsed, invulnerability, collisionCount, nearMissCount, combo, bestCombo,
+      score: Math.round(score), bestScore, overdriveStacks, currentMaxSpeed, accelMultiplier,
+      isAtCurrentCap: isAtCurrentCap(), extremeDodgeCount, lastDodgeGrade, overdrivePulse,
       trafficSnapshot: traffic.snapshot(distanceS),
       activeCityChunks: cityscape.getMetrics().activeChunks, tuck, sparkMode, headlightMode, wheelSpinRad,
       audioUnlocked, audioMuted, radioEnabled, gear, rpmNorm,
@@ -465,10 +585,23 @@ function boot() {
     };
   }
 
+  function setOverdriveStacks(stacks) {
+    if (crashing || !Number.isFinite(stacks)) return;
+    if (stacks >= 1 && gameMode !== 'challenge') setMode('challenge');
+    pendingDodge.serial = 0;
+    applyStacks(stacks);
+    setSpeed(speed);
+  }
   if (debug) window.__HIGHWAY_DEBUG__ = Object.freeze({
     setWeather,
     setTransitionSnapshot(from, to, progress) { machine.setTransitionSnapshot(from, to, progress); dirty = true; },
-    setPainterly, setCameraPreset: setCamera, setSimulatedSpeed: setSpeed, triggerLightning: trigger, pause, teleport, setLane,
+    setPainterly, setCameraPreset: setCamera, setOverdriveStacks, triggerLightning: trigger, pause, teleport, setLane,
+    setSimulatedSpeed(kmh, allowOverdrive = false) {
+      if (allowOverdrive && kmh > currentMaxSpeed && Number.isFinite(kmh)) {
+        setOverdriveStacks(Math.ceil((kmh - BASE_MAX_SPEED) / OVERDRIVE_STEP_KMH));
+      }
+      setSpeed(kmh);
+    },
     setMode, resetRun, setAudioMuted, setRadioEnabled,
     spawnTrafficTest(laneIndex, relMeters, speedKmh, archetypeIndex = 0) {
       dirty = true; return traffic.spawnTrafficTest(distanceS, laneIndex, relMeters, speedKmh, archetypeIndex);
