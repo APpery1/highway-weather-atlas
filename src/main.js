@@ -5,7 +5,7 @@ import { frameUniforms,syncWeather } from './graphics/mrtMaterials.js';
 import { createPipeline } from './graphics/postPipeline.js';
 import { createCityTextures,createRoadTextures } from './graphics/textures.js';
 import { createSkyWeather } from './world/skyWeather.js';
-import { createCruiseTotem } from './world/lookdevStage.js';
+import { createPelicanBike } from './entities/pelicanBike.js';
 import { createViaductSystem } from './world/viaduct.js';
 import { createCityscapeSystem } from './world/cityscape.js';
 import { LANE_COUNT,laneOffset,sampleLane } from './world/trackMath.js';
@@ -31,17 +31,17 @@ function boot(){
   const pipeline=createPipeline(renderer,u),sky=createSkyWeather(renderer,scene,fx,u);
   const textures=createRoadTextures(renderer),viaduct=createViaductSystem(scene,fx,u,textures);
   const cityTextures=createCityTextures(renderer),cityscape=createCityscapeSystem(scene,fx,u,cityTextures);
-  const totem=createCruiseTotem(scene,fx,u);
+  const bike=createPelicanBike(scene,fx,u);
   const shots=[
-    {eye:[1.05,2.62,7.45],focus:[.24,2.18,-9],fov:48,label:'追尾纵深'},
-    {eye:[4.9,1.84,4.85],focus:[-.32,1.65,-1.55],fov:42,label:'电影侧后方'},
-    {eye:[2.25,.62,5.65],focus:[1,2.23,-5],fov:63,label:'低机位狂飙'}
+    {eye:[.95,2.05,5.15],focus:[-.08,1.32,-8.5],fov:48,label:'追尾纵深'},
+    {eye:[3.95,1.48,2.35],focus:[-.15,1.08,-.55],fov:41,label:'电影侧后方'},
+    {eye:[1.55,.72,3.65],focus:[.18,1.15,-6],fov:58,label:'低机位狂飙'}
   ];
   const themeNames={open:'观景高架',cableBridge:'云江斜拉桥',barrier:'弧形声屏障'};
   let painterly=true,preset=0,speed=90,paused=false,time=0,yaw=0,pitch=0,fps=0;
-  let distanceS=0,lane=1,targetLane=1,laneVelocity=0,lean=0,shotSide=1;
-  let previousS=distanceS,previousLane=lane,previousLean=lean;
-  let last=0,accumulator=0,frameId=0,hudTime=-1,dirty=true;
+  let distanceS=0,lane=1,targetLane=1,laneVelocity=0,lean=0,steer=0,braking=false,shotSide=1;
+  let previousS=distanceS,previousLane=lane,previousLean=lean,previousSteer=steer;
+  let last=0,accumulator=0,frameId=0,hudTime=-1,dirty=true,ticked=false;
   const stepSize=1/60,maxLean=T.MathUtils.degToRad(22),keys=new Set();
   const track=sampleLane(distanceS,lane),view=sampleLane(distanceS,lane);
   const origin=u.uOriginOffset.value,delta=new T.Vector3(),focus=new T.Vector3();
@@ -63,13 +63,13 @@ function boot(){
       delta.set(pos.x,0,pos.z);
       // The viaduct owns the shared absolute origin; shift it exactly once, before particle phases.
       viaduct.recenter(delta.x,delta.y,delta.z);
-      cityscape.recenter(delta);sky.recenter(delta);totem.recenter(delta);
+      cityscape.recenter(delta);sky.recenter(delta);bike.recenter(delta);
       pos.sub(delta);view.pos.sub(delta);camera.position.sub(delta);focus.sub(delta);
     }
     sky.follow(pos,tangent,right);
   }
   function resetInterpolation(){
-    previousS=distanceS;previousLane=lane;previousLean=lean;
+    previousS=distanceS;previousLane=lane;previousLean=lean;previousSteer=steer;
   }
   function teleport(metres){
     if(!Number.isFinite(metres))throw new RangeError('Invalid distance');
@@ -79,7 +79,7 @@ function boot(){
     if(!Number.isFinite(index))throw new RangeError('Invalid lane');
     targetLane=clamp(Math.round(index),0,LANE_COUNT-1);dirty=true;
     if(instant){
-      lane=targetLane;laneVelocity=lean=0;shotSide=lane<1.5?1:-1;
+      lane=targetLane;laneVelocity=lean=steer=0;shotSide=lane<1.5?1:-1;
       resetInterpolation();syncTrack();draw();
     }
   }
@@ -125,6 +125,7 @@ function boot(){
   function tick(){
     resetInterpolation();
     const throttle=keys.has('KeyW')||keys.has('ArrowUp'),brake=keys.has('KeyS')||keys.has('ArrowDown');
+    braking=brake;
     speed=clamp(speed+stepSize*(brake?-42:throttle?28:0),0,220);
     distanceS+=speed*stepSize/3.6;
     // Critically damped lateral spring, in lanes per second. Road bank is already in the frame.
@@ -134,8 +135,12 @@ function boot(){
     if(Math.abs(lane-targetLane)+Math.abs(laneVelocity)<1e-5){lane=targetLane;laneVelocity=0;}
     const desired=clamp(-laneVelocity*.115,-maxLean,maxLean);
     lean+=(desired-lean)*.22;
+    const desiredSteer=clamp(-laneVelocity*.055,-.22,.22);
+    steer+=(desiredSteer-steer)*.28;
     syncTrack();
     time+=stepSize;machine.update(stepSize);sky.step(stepSize,s,speed);
+    bike.update(stepSize,time,speed,laneVelocity,braking,s);
+    ticked=true;
   }
   function advance(seconds){
     accumulator+=seconds;
@@ -143,12 +148,15 @@ function boot(){
   }
   function draw(alpha=1){
     const metres=T.MathUtils.lerp(previousS,distanceS,alpha),laneNow=T.MathUtils.lerp(previousLane,lane,alpha);
-    const roll=T.MathUtils.lerp(previousLean,lean,alpha);
+    const roll=T.MathUtils.lerp(previousLean,lean,alpha),steerNow=T.MathUtils.lerp(previousSteer,steer,alpha);
     const {pos,tangent,right,up}=sampleLane(metres,laneNow,0,view);
     pos.sub(origin);u.uDeckY.value=pos.y;
     viaduct.update(metres);cityscape.update(metres,pos);
-    totem.setPose(pos,tangent,right,up,roll);cameraPose(laneNow,roll);
-    syncWeather(u,s,time,speed);totem.update(time,s.wind,speed);sky.present(s);
+    bike.setPose(pos,tangent,right,up,roll,steerNow);cameraPose(laneNow,roll);
+    syncWeather(u,s,time,speed);
+    if(!ticked)bike.update(0,time,speed,laneVelocity,braking,s);
+    ticked=false;
+    sky.present(s);
     pipeline.render(scene,fx,camera,pos);
     if(debug){for(let i=0,e;(e=gl.getError())!==gl.NO_ERROR && i<16;i++)webglErrors++;}
     const now=performance.now();
@@ -185,8 +193,8 @@ function boot(){
     else if(e.code==='KeyL')trigger();
     else if(e.code==='Space')pause(!paused);
   });
-  on(window,'keyup',e=>keys.delete(e.code));on(window,'blur',()=>keys.clear());
-  on(document,'visibilitychange',()=>{last=0;accumulator=0;resetInterpolation();keys.clear();});
+  on(window,'keyup',e=>keys.delete(e.code));on(window,'blur',()=>{keys.clear();braking=false;});
+  on(document,'visibilitychange',()=>{last=0;accumulator=0;resetInterpolation();keys.clear();braking=false;});
   let pointer=null,px=0,py=0;
   on(canvas,'pointerdown',e=>{pointer=e.pointerId;px=e.clientX;py=e.clientY;canvas.setPointerCapture(pointer);});
   on(canvas,'pointermove',e=>{
@@ -198,10 +206,11 @@ function boot(){
   on(window,'resize',resize);
   function state(){
     const {activeChunks,recenterCount,seamMaxError}=viaduct.getMetrics();
+    const {tuck,sparkMode,headlightMode,wheelSpinRad}=bike.getState();
     return {weatherKey:s.weatherKey,weatherLabel:s.label,transitioning:s.transitioning,transitionProgress:s.transitionProgress,
       painterlyEnabled:painterly,cameraPreset:preset,speedKmh:speed,fps,drawCalls:renderer.info.render.calls,
       distanceS,lane,targetLane,sectionTheme:track.zone,activeViaductChunks:activeChunks,recenterCount,seamMaxError,
-      activeCityChunks:cityscape.getMetrics().activeChunks,
+      activeCityChunks:cityscape.getMetrics().activeChunks,tuck,sparkMode,headlightMode,wheelSpinRad,
       gpuGeometries:renderer.info.memory.geometries,gpuTextures:renderer.info.memory.textures,
       triangles:renderer.info.render.triangles,mrtActive:pipeline.mrtActive,rt0Type:pipeline.rt0Type,webglErrors,consoleErrors,pageErrors};
   }
@@ -230,7 +239,7 @@ function boot(){
   syncTrack();resize();draw();frameId=requestAnimationFrame(frame);
   function dispose(){
     cancelAnimationFrame(frameId);abort.abort();
-    totem.dispose();cityscape.dispose();cityTextures.dispose();viaduct.dispose();textures.dispose();
+    bike.dispose();cityscape.dispose();cityTextures.dispose();viaduct.dispose();textures.dispose();
     sky.dispose();pipeline.dispose();renderer.dispose();
     if(debug){delete window.__HIGHWAY_DEBUG__;console.error=originalError;}
   }

@@ -47,14 +47,15 @@ export function syncWeather(u, s, time, speed) {
 const meshVertex = precision + `
 in vec3 position,normal;
 uniform mat4 modelMatrix,viewMatrix,projectionMatrix;
-out vec3 vWorld,vNormal;
+out vec3 vWorld,vNormal,vLocal;
 void main(){
+  vLocal=position;
   vec4 w=modelMatrix*vec4(position,1.);
   vWorld=w.xyz; vNormal=normalize(transpose(inverse(mat3(modelMatrix)))*normal);
   gl_Position=projectionMatrix*viewMatrix*w;
 }`;
 const surface = precision + mrtOutputs + `
-in vec3 vWorld,vNormal;
+in vec3 vWorld,vNormal,vLocal;
 uniform vec3 cameraPosition,uLight,uMist,uOriginOffset;
 uniform float uFog,uDay,uMoon,uFlash,uSunset,uSnow;
 uniform sampler2D tShadow;
@@ -86,30 +87,46 @@ float tileHash(vec2 p){
 }`;
 
 export function createCelMRTMaterial(u, { color='#237c68', id=.2, protect=true,
-  emission='#000000', strength=0, lamp=false, finish=0, side=T.FrontSide }={}) {
+  emission='#000000', strength=0, lamp=false, finish=0, localFinish=false,
+  spec=0, specColor='#e6fff7', rimColor='#6f8b92', rimStrength=.62, pulse=.03,
+  side=T.FrontSide }={}) {
   return raw(meshVertex, surface + `
-uniform vec3 uBase,uEmission;
-uniform float uPart,uProtect,uGlow,uLamp,uLamps,uFinish,uTime;
+uniform vec3 uBase,uEmission,uSpecColor,uRimColor;
+uniform float uPart,uProtect,uGlow,uLamp,uLamps,uFinish,uLocalFinish,uSpec,uRimStrength,uPulse,uTime;
 void main(){
   vec3 n=normalize(vNormal)*(gl_FrontFacing?1.:-1.);
   vec3 eye=normalize(cameraPosition-vWorld);
   float light=dot(n,uLight)*shade();
   vec3 base=uBase;
-  // Finish 1: graphite twill. Finish 2: lengthwise brushed alloy.
-  vec3 coord=anchored();
-  float strand=sin(dot(coord,vec3(6.2831853*16.)));
-  float aa=1.-smoothstep(.12,.8,length(fwidth(vWorld)));
-  if(uFinish>.5) base*=1.+aa*(uFinish<1.5?.13*strand*sin(coord.y*94.24778):.09*sin(coord.y*131.94689));
+  // Finish 1: graphite carbon twill. Finish 2: brushed alloy/titanium.
+  vec3 coord=mix(anchored(),vLocal,uLocalFinish);
+  vec3 derivPos=mix(vWorld,vLocal,uLocalFinish);
+  float aa=1.-smoothstep(.12,.8,length(fwidth(derivPos)));
+  if(uFinish>.5){
+    float localTwill=sin((coord.x+coord.z)*138.)*sin((coord.y-coord.z)*138.);
+    float worldTwill=sin(dot(coord,vec3(6.2831853*16.)))*sin(coord.y*94.24778);
+    float twill=mix(worldTwill,localTwill,uLocalFinish);
+    float brush=mix(sin(coord.y*131.94689),sin(coord.y*220.+coord.x*150.),uLocalFinish);
+    base*=1.+aa*(uFinish<1.5?.13*twill:.095*brush);
+  }
   vec3 cool=mix(base*vec3(.42,.60,.79),vec3(.037,.080,.12),.33);
   vec3 c=mix(cool,base*.85,smoothstep(-.065,-.035,light));
   c=mix(c,base*1.45,smoothstep(.47,.50,light))*keyLight();
-  c+=vec3(.16,.26,.29)*pow(1.-clamp(dot(eye,n),0.,1.),3.)*.62;
-  c+=uEmission*uGlow*mix(1.,uLamps,uLamp)*(.97+.03*sin(uTime*2.));
+  if(uSpec>.001){
+    vec3 halfDir=normalize(eye+uLight);
+    float glint=smoothstep(.85,.91,dot(n,halfDir))*smoothstep(-.02,.08,light);
+    float broad=pow(max(dot(n,halfDir),0.),24.)*.28*smoothstep(-.1,.2,light);
+    c+=uSpecColor*(glint*.55+broad)*uSpec*keyLight();
+  }
+  c+=uRimColor*pow(1.-clamp(dot(eye,n),0.,1.),3.)*uRimStrength;
+  c+=uEmission*uGlow*mix(1.,uLamps,uLamp)*(1.-uPulse+uPulse*sin(uTime*2.));
   pc_fragColor=vec4(atmosphere(c,0.),1.);
   gAux=vec4(uPart,0.,uProtect,uProtect);
 }`, { ...u, uBase:uniform(new T.Color(color)), uEmission:uniform(new T.Color(emission)),
+    uSpecColor:uniform(new T.Color(specColor)), uRimColor:uniform(new T.Color(rimColor)),
     uPart:uniform(id), uProtect:uniform(+protect), uGlow:uniform(strength),
-    uLamp:uniform(+lamp), uFinish:uniform(finish) }, { side });
+    uLamp:uniform(+lamp), uFinish:uniform(finish), uLocalFinish:uniform(+localFinish),
+    uSpec:uniform(spec), uRimStrength:uniform(rimStrength), uPulse:uniform(pulse) }, { side });
 }
 const uvVertex=meshVertex.replace('out vec3 vWorld','in vec2 uv;out vec2 vUv;out vec3 vWorld')
   .replace('vWorld=w.xyz','vUv=uv;vWorld=w.xyz');
@@ -377,4 +394,120 @@ void main(){vUV=uv;vec4 eye=modelViewMatrix*vec4(position,1.);
 void main(){float r=length(vUV-.5)*2.;
   result=vec4(1.,.75,.44,max(0.,exp(-r*r*6.)-.0025)*uLamps*.38*softVisibility(.10));}`,
   u,{transparent:true,depthTest:false,depthWrite:false,blending:T.AdditiveBlending});
+}
+
+// Translucent tinted glass for hero windshield & helmet goggles (fxScene only, never writes RT1).
+export function createTintGlassFXMaterial(u, { tint='#3bd6c2', edge='#b8fff4',
+  opacity=.26, fresnelPower=2.5, streak=.42, softSpan=.016 }={}) {
+  return raw(uvVertex, precision+fxDepth+`
+in vec2 vUv;in vec3 vWorld,vNormal,vLocal;
+uniform vec3 cameraPosition,uLight,uMist,uRim,uTint,uEdge;
+uniform float uOpacity,uFresnel,uStreak,uSoftSpan,uDay,uLamps,uTime;
+out vec4 result;
+void main(){
+  vec3 n=normalize(vNormal)*(gl_FrontFacing?1.:-1.);
+  vec3 eye=normalize(cameraPosition-vWorld);
+  float ndv=clamp(abs(dot(n,eye)),0.,1.);
+  float fres=pow(1.-ndv,uFresnel);
+  vec3 halfDir=normalize(eye+uLight);
+  float spec=smoothstep(.86,.94,dot(n,halfDir))*1.15+pow(max(dot(n,halfDir),0.),42.)*.55;
+  // Diagonal anime specular band gliding softly across the curved visor/windshield.
+  float diag=vUv.x*1.35+vUv.y*.75-sin(uTime*.35)*.06;
+  float gloss=(smoothstep(.44,.52,diag)-smoothstep(.56,.64,diag))*.72
+             +(smoothstep(.69,.73,diag)-smoothstep(.75,.79,diag))*.38;
+  vec3 env=mix(uTint,uEdge,.35+.55*fres)+uMist*.24+uRim*(.16+.24*fres);
+  vec3 c=env*(.65+.45*uDay+.35*uLamps)+uEdge*(spec+gloss*uStreak);
+  float a=clamp(uOpacity+.52*fres+gloss*uStreak*.38+spec*.28,0.,.88)*softVisibility(uSoftSpan);
+  result=vec4(clamp(c,0.,6.),a);
+}`, { ...u, uTint:uniform(new T.Color(tint)), uEdge:uniform(new T.Color(edge)),
+    uOpacity:uniform(opacity), uFresnel:uniform(fresnelPower),
+    uStreak:uniform(streak), uSoftSpan:uniform(softSpan) },
+  { transparent:true, depthWrite:false, depthTest:false, side:T.DoubleSide });
+}
+
+// Soft volumetric headlight / fog-lamp cone (fxScene, additive, edge-softened to zero silhouette seams).
+export function createVolumetricBeamFXMaterial(u, { color='#d8fff5', intensity=0, softSpan=.28 }={}) {
+  return raw(uvVertex, precision+fxDepth+`
+in vec2 vUv;in vec3 vWorld,vNormal,vLocal;
+uniform vec3 cameraPosition,uColor;
+uniform float uIntensity,uFog,uRain,uSnow,uSoftSpan;
+out vec4 result;
+void main(){
+  if(uIntensity<=.001) discard;
+  vec3 n=normalize(vNormal);
+  vec3 eye=normalize(cameraPosition-vWorld);
+  float edge=pow(clamp(abs(dot(n,eye)),0.,1.),1.75);
+  float along=smoothstep(0.,.075,vUv.y)*pow(clamp(1.-vUv.y,0.,1.),1.85);
+  float medium=1.+uFog*1.35+uRain*.42+uSnow*.55;
+  float alpha=clamp(edge*along*uIntensity*medium*.32,0.,1.)*softVisibility(uSoftSpan);
+  if(alpha<=.0005) discard;
+  result=vec4(clamp(uColor*1.55,0.,6.),alpha);
+}`, { ...u, uColor:uniform(new T.Color(color)), uIntensity:uniform(intensity), uSoftSpan:uniform(softSpan) },
+  { transparent:true, depthWrite:false, depthTest:false, blending:T.AdditiveBlending, side:T.DoubleSide });
+}
+
+// Soft additive road-surface light pool (chassis underglow & headlight/fog ground projection).
+export function createGroundPoolFXMaterial(u, { color='#22ffd8', intensity=.5, falloff=4.2, softSpan=.04 }={}) {
+  return raw(uvVertex, precision+fxDepth+`
+in vec2 vUv;in vec3 vWorld,vNormal,vLocal;
+uniform vec3 uColor;
+uniform float uIntensity,uFalloff,uSoftSpan,uWet,uFog;
+out vec4 result;
+void main(){
+  if(uIntensity<=.001) discard;
+  vec2 p=vUv*2.-1.;
+  float r2=dot(p,p);
+  if(r2>=1.) discard;
+  float glow=exp(-r2*uFalloff)*smoothstep(1.,.18,sqrt(r2));
+  float wetBoost=1.+uWet*.82+uFog*.25;
+  float a=clamp(glow*uIntensity*wetBoost,0.,1.)*softVisibility(uSoftSpan);
+  result=vec4(clamp(uColor*1.55,0.,6.),a);
+}`, { ...u, uColor:uniform(new T.Color(color)), uIntensity:uniform(intensity),
+    uFalloff:uniform(falloff), uSoftSpan:uniform(softSpan) },
+  { transparent:true, depthWrite:false, depthTest:false, blending:T.AdditiveBlending, side:T.DoubleSide });
+}
+
+// 3D pulsing ghostfire exhaust plasma flame (fxScene, additive, blue-white core + pulsing jade outer flame).
+export function createGhostfireFlameFXMaterial(u, phase=0) {
+  return raw(precision+`
+in vec3 position,normal;in vec2 uv;
+uniform mat4 modelMatrix,viewMatrix,projectionMatrix;
+uniform float uTime,uTurbo,uIntensity,uPhase;
+out vec2 vUv;out vec3 vWorld,vNormal;
+void main(){
+  vUv=uv;
+  float tip=uv.y;
+  float freq=22.+16.*uTurbo;
+  float sway=(.018+.052*uTurbo)*tip*tip;
+  float flutter=1.+.16*sin(tip*13.-uTime*freq+uPhase)+.08*cos(tip*25.-uTime*(freq*1.4)-uPhase);
+  vec3 pos=position;
+  pos.x=pos.x*flutter+sin(tip*10.-uTime*freq+uPhase)*sway;
+  pos.y=pos.y*flutter+cos(tip*12.-uTime*(freq*1.15)+uPhase)*sway*.85;
+  vec4 w=modelMatrix*vec4(pos,1.);
+  vWorld=w.xyz;
+  vNormal=normalize(transpose(inverse(mat3(modelMatrix)))*normal);
+  gl_Position=projectionMatrix*viewMatrix*w;
+}`, precision+fxDepth+`
+in vec2 vUv;in vec3 vWorld,vNormal;
+uniform vec3 cameraPosition;
+uniform float uTime,uTurbo,uIntensity,uPhase;
+out vec4 result;
+void main(){
+  if(uIntensity<=.01) discard;
+  float t=vUv.y;
+  vec3 n=normalize(vNormal);
+  vec3 eye=normalize(cameraPosition-vWorld);
+  float body=pow(clamp(abs(dot(n,eye)),0.,1.),.65);
+  float pulse=.84+.16*sin(uTime*(26.+18.*uTurbo)-t*14.+uPhase);
+  float streak=.72+.28*sin(vUv.x*18.84956+sin(t*11.-uTime*29.+uPhase)*1.8);
+  float tongue=smoothstep(0.,.06,t)*pow(clamp(1.-t,0.,1.),1.25-.35*uTurbo);
+  float coreMask=smoothstep(.65,.04,t)*pow(body,1.3);
+  vec3 outerCol=mix(vec3(.04,1.35,1.15),vec3(.12,2.45,2.15),uTurbo);
+  vec3 coreCol=vec3(2.3,3.7,4.5);
+  vec3 col=mix(outerCol,coreCol,coreMask)*pulse*streak*(.78+1.15*uIntensity);
+  float alpha=clamp(body*tongue*(.48+.48*uIntensity)*streak,0.,1.)*softVisibility(.08);
+  if(alpha<=.001) discard;
+  result=vec4(clamp(col,0.,9.),alpha);
+}`, { ...u, uTurbo:uniform(0), uIntensity:uniform(.4), uPhase:uniform(phase) },
+  { transparent:true, depthWrite:false, depthTest:false, blending:T.AdditiveBlending, side:T.DoubleSide });
 }
