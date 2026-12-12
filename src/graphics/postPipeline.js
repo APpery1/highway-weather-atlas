@@ -16,26 +16,25 @@ uniform vec3 uRim;
 float zAt(vec2 q){
   return uClip.x*uClip.y/(uClip.y-textureLod(tSceneDepth,q,0.0).r*(uClip.y-uClip.x));
 }
-vec3 reflection(float z){
-  vec4 h=uInvProj*vec4(vUv*2.-1.,1.,1.);
-  vec3 p=h.xyz*(-z/h.z);
-  vec3 n=normalize(mat3(uView)*vec3(0.,1.,0.));
+vec3 reflection(vec3 p,vec3 n){
   vec3 ray=reflect(normalize(p),n);
-  float fres=.085+.40*pow(1.-abs(dot(n,normalize(p))),3.);
-  vec2 ripple=uPixel*vec2(sin(p.z*2.3+uTime*2.6)+cos(p.x*7.-uTime),sin(p.z*4.+uTime)*2.);
-  float travel=.15, prev=travel;
+  float fres=.085+.40*pow(max(0.,1.-abs(dot(n,normalize(p)))),3.);
+  float wave=.44*sin(p.z*1.7+uTime*1.45)+.21*cos(p.z*3.4-p.x*.52-uTime);
+  vec2 ripple=uPixel*vec2(wave,0.)*(1.-smoothstep(4.,62.,-p.z));
+  float ign=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+  float travel=.08+.14*ign, prev=travel;
   vec3 mirror=uRim*.64;
-  for(int i=0;i<26;i++){
-    prev=travel; travel+=.17+travel*.235;
+  for(int i=0;i<28;i++){
+    prev=travel; travel+=.13+travel*.175;
     vec3 v=p+ray*travel;
     vec4 clip=uProj*vec4(v,1.);
     if(clip.w<=0.)break;
     vec2 uv=.5+.5*clip.xy/clip.w;
     if(any(lessThan(uv,vec2(.002)))||any(greaterThan(uv,vec2(.998))))break;
-    float behind=-v.z-zAt(uv);
+    float depth=zAt(uv),behind=-v.z-depth;
     if(behind>=0. && textureLod(tAux,uv,0.0).g<.02){
       float lo=prev,hi=travel;
-      for(int j=0;j<3;j++){
+      for(int j=0;j<4;j++){
         float m=(lo+hi)*.5;
         vec3 vm=p+ray*m;
         vec4 cm=uProj*vec4(vm,1.);
@@ -51,7 +50,7 @@ vec3 reflection(float z){
       }
       break;
     }
-    if(zAt(uv)>uClip.y*.97) mirror=textureLod(tInput,uv+ripple,0.0).rgb;
+    if(depth>uClip.y*.97) mirror=textureLod(tInput,uv+ripple,0.0).rgb;
   }
   return fres*(mirror+uFlash*vec3(.13,.17,.25));
 }
@@ -76,9 +75,13 @@ vec3 brush(vec3 center,float depth){
   return total/weights;
 }
 void main(){
-  vec4 a=texture(tAux,vUv); float d=zAt(vUv);
-  vec3 base=texture(tInput,vUv).rgb, c=base;
-  if(a.g>.02)c+=a.g*reflection(d);
+  vec4 a=textureLod(tAux,vUv,0.0); float d=zAt(vUv);
+  vec3 base=textureLod(tInput,vUv,0.0).rgb, c=base;
+  vec4 h=uInvProj*vec4(vUv*2.-1.,1.,1.);
+  vec3 p=h.xyz*(-d/h.z), up=mat3(uView)*vec3(0.,1.,0.);
+  vec3 plane=cross(dFdx(p),dFdy(p));
+  plane*=inversesqrt(max(dot(plane,plane),1e-16));
+  if(a.g>.02)c+=a.g*reflection(p,dot(plane,up)>.94?plane:up);
   if(uPainterlyEnabled>.5 && a.b<.5)c+=.91*(brush(base,d)-base);
   vec3 pigment=base; float edge=0., closest=d;
   const vec2 axis[4]=vec2[4](vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1));
@@ -98,7 +101,7 @@ void main(){
 const downsample = head + `
 uniform float uExtract;
 vec3 tap(vec2 p){
-  vec3 c=texture(tInput,p).rgb;
+  vec3 c=textureLod(tInput,p,0.0).rgb;
   if(!(all(greaterThanEqual(c,vec3(-1e6))) && all(lessThanEqual(c,vec3(1e6)))))return vec3(0.);
   c=clamp(c,0.,32.);
   if(uExtract>.5){
@@ -116,8 +119,8 @@ uniform sampler2D tDetail;
 void main(){
   vec3 blur=vec3(0.);
   for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++)
-    blur+=texture(tInput,vUv+vec2(i,j)*uPixel).rgb*float((2-abs(i))*(2-abs(j)));
-  result=vec4(texture(tDetail,vUv).rgb+blur*(.67/16.),1.);
+    blur+=textureLod(tInput,vUv+vec2(i,j)*uPixel,0.0).rgb*float((2-abs(i))*(2-abs(j)));
+  result=vec4(textureLod(tDetail,vUv,0.0).rgb+blur*(.67/16.),1.);
 }`;
 const composite = head + `
 uniform sampler2D tAux,tBloom;
@@ -165,19 +168,20 @@ void main(){
   result=vec4(c+(ign-.5)/255.,1.);
 }`;
 const fxaa = head + `
+vec3 sampleColor(vec2 q){return textureLod(tInput,q,0.0).rgb;}
 float luma(vec3 c){return dot(c,vec3(.2126,.7152,.0722));}
 void main(){
-  vec3 c=texture(tInput,vUv).rgb;
+  vec3 c=sampleColor(vUv);
   float m=luma(c);
   vec2 h=uPixel;
-  float a=luma(texture(tInput,vUv-h).rgb), b=luma(texture(tInput,vUv+vec2(h.x,-h.y)).rgb);
-  float d=luma(texture(tInput,vUv+vec2(-h.x,h.y)).rgb),e=luma(texture(tInput,vUv+h).rgb);
+  float a=luma(sampleColor(vUv-h)), b=luma(sampleColor(vUv+vec2(h.x,-h.y)));
+  float d=luma(sampleColor(vUv+vec2(-h.x,h.y))),e=luma(sampleColor(vUv+h));
   float lo=min(m,min(min(a,b),min(d,e))),hi=max(m,max(max(a,b),max(d,e)));
   if(hi-lo>max(.035,.11*hi)){
     vec2 dir=vec2(d+e-a-b,a+d-b-e);
     dir=clamp(dir/(min(abs(dir.x),abs(dir.y))+.025),-5.,5.)*h;
-    vec3 narrow=.5*(texture(tInput,vUv-dir/6.).rgb+texture(tInput,vUv+dir/6.).rgb);
-    vec3 wide=.5*narrow+.25*(texture(tInput,vUv-dir*.5).rgb+texture(tInput,vUv+dir*.5).rgb);
+    vec3 narrow=.5*(sampleColor(vUv-dir/6.)+sampleColor(vUv+dir/6.));
+    vec3 wide=.5*narrow+.25*(sampleColor(vUv-dir*.5)+sampleColor(vUv+dir*.5));
     c=mix(c,(luma(wide)<lo||luma(wide)>hi)?narrow:wide,.86);
   }
   result=vec4(c,1.);
@@ -202,9 +206,19 @@ export function createPipeline(renderer,u){
   const down=Array.from({length:5},()=>target()), up=Array.from({length:4},()=>target());
   const shadow=new T.WebGLRenderTarget(1536,1536,{depthTexture:depth(1536,1536),minFilter:T.NearestFilter,magFilter:T.NearestFilter});
   const lightCam=new T.OrthographicCamera(-47,47,60,-60,1,180);
-  lightCam.position.copy(u.uLight.value).multiplyScalar(80);lightCam.position.z-=27;
-  lightCam.lookAt(0,0,-27);lightCam.layers.set(1);lightCam.updateMatrixWorld();
-  u.uShadowMatrix.value.multiplyMatrices(lightCam.projectionMatrix,lightCam.matrixWorldInverse);
+  const zero=new T.Vector3(),center=new T.Vector3(),light=u.uLight.value;
+  lightCam.position.copy(light);lightCam.lookAt(zero);lightCam.layers.set(1);lightCam.updateMatrixWorld();
+  const lx=new T.Vector3().setFromMatrixColumn(lightCam.matrixWorld,0);
+  const ly=new T.Vector3().setFromMatrixColumn(lightCam.matrixWorld,1);
+  const sx=(lightCam.right-lightCam.left)/shadow.width,sy=(lightCam.top-lightCam.bottom)/shadow.height;
+  function followShadow(focus){
+    // Snap in absolute light space: rebasing changes only the view translation, never the grid.
+    center.copy(focus).add(u.uOriginOffset.value);center.z-=22;
+    const x=center.dot(lx),y=center.dot(ly);
+    center.addScaledVector(lx,Math.floor(x/sx)*sx-x).addScaledVector(ly,Math.floor(y/sy)*sy-y);
+    lightCam.position.copy(center).sub(u.uOriginOffset.value).addScaledVector(light,80);
+    lightCam.updateMatrixWorld();u.uShadowMatrix.value.multiplyMatrices(lightCam.projectionMatrix,lightCam.matrixWorldInverse);
+  }
   const shadowMat=raw(precision+`in vec3 position;uniform mat4 modelViewMatrix,projectionMatrix;
     void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
     precision+`out vec4 result;void main(){result=vec4(1.);}`,{}, {colorWrite:false,side:T.DoubleSide});
@@ -232,9 +246,10 @@ export function createPipeline(renderer,u){
   }
   return {resize,get mrtActive(){return complete;},rt0Type:hdr?'RGBA16F':'RGBA8',
     setPainterly(on){p.uPainterlyEnabled.value=+on;},
-    render(scene,fx,camera){
+    render(scene,fx,camera,focusPos=zero){
       renderer.info.reset();
       if(!shadowReady || u.uDay.value>.001){
+        followShadow(focusPos);
         renderer.setRenderTarget(shadow);renderer.clear();
         scene.overrideMaterial=shadowMat;renderer.render(scene,lightCam);scene.overrideMaterial=null;shadowReady=true;
       }
@@ -257,7 +272,7 @@ export function createPipeline(renderer,u){
         probe=target(T.UnsignedByteType);
         probeMat=raw(screenVertex,head+`uniform sampler2D tScene;
           bool bad(vec4 v){return !(all(greaterThanEqual(v,vec4(-1e6))) && all(lessThanEqual(v,vec4(1e6))));}
-          void main(){result=vec4(float(bad(texture(tInput,vUv))||bad(texture(tScene,vUv))),0.,0.,1.);}`,
+          void main(){result=vec4(float(bad(textureLod(tInput,vUv,0.0))||bad(textureLod(tScene,vUv,0.0))),0.,0.,1.);}`,
           {tInput:uniform(hdrStylizedTarget.texture),tScene:uniform(mrt.texture)},{depthWrite:false,depthTest:false});
       }
       probe.setSize(mrt.width,mrt.height);

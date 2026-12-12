@@ -24,11 +24,12 @@ export function frameUniforms() {
   }
   for (const name of ['Top','Mid','Rim','Mist']) u['u'+name] = uniform(new T.Color());
   return Object.assign(u, {
+    uOriginOffset: uniform(new T.Vector3()), uDeckY: uniform(0),
     uLight: uniform(new T.Vector3(-.73, .66, -.37).normalize()),
     uFlashDir: uniform(new T.Vector3(0,.2,-1).normalize()),
     uShadowMatrix: uniform(new T.Matrix4()), tShadow: uniform(null),
     tSceneDepth: uniform(null), uResolution: uniform(new T.Vector2(1,1)),
-    uClip: uniform(new T.Vector2(.15, 430))
+    uClip: uniform(new T.Vector2(.15, 485))
   });
 }
 const fields = { Day:'day', Moon:'moon', Wet:'wet', Snow:'snowCover', Fog:'fog', Rooms:'rooms',
@@ -54,10 +55,11 @@ void main(){
 }`;
 const surface = precision + mrtOutputs + `
 in vec3 vWorld,vNormal;
-uniform vec3 cameraPosition,uLight,uMist;
+uniform vec3 cameraPosition,uLight,uMist,uOriginOffset;
 uniform float uFog,uDay,uMoon,uFlash,uSunset,uSnow;
 uniform sampler2D tShadow;
 uniform mat4 uShadowMatrix;
+vec3 anchored(){return mod(vWorld+mod(uOriginOffset,4096.),4096.);}
 vec3 atmosphere(vec3 c,float extra){
   float d=length(vWorld-cameraPosition);
   float density=.0013+.042*uFog*uFog;
@@ -94,13 +96,14 @@ void main(){
   float light=dot(n,uLight)*shade();
   vec3 base=uBase;
   // Finish 1: graphite twill. Finish 2: lengthwise brushed alloy.
-  float strand=sin((vWorld.x+vWorld.z+vWorld.y)*104.);
+  vec3 coord=anchored();
+  float strand=sin(dot(coord,vec3(6.2831853*16.)));
   float aa=1.-smoothstep(.12,.8,length(fwidth(vWorld)));
-  if(uFinish>.5) base*=1.+aa*(uFinish<1.5?.13*strand*sin(vWorld.y*93.):.09*sin(vWorld.y*135.));
+  if(uFinish>.5) base*=1.+aa*(uFinish<1.5?.13*strand*sin(coord.y*94.24778):.09*sin(coord.y*131.94689));
   vec3 cool=mix(base*vec3(.42,.60,.79),vec3(.037,.080,.12),.33);
   vec3 c=mix(cool,base*.85,smoothstep(-.065,-.035,light));
   c=mix(c,base*1.45,smoothstep(.47,.50,light))*keyLight();
-  c+=vec3(.16,.26,.29)*pow(1.-max(0.,dot(eye,n)),3.)*.62;
+  c+=vec3(.16,.26,.29)*pow(1.-clamp(dot(eye,n),0.,1.),3.)*.62;
   c+=uEmission*uGlow*mix(1.,uLamps,uLamp)*(.97+.03*sin(uTime*2.));
   pc_fragColor=vec4(atmosphere(c,0.),1.);
   gAux=vec4(uPart,0.,uProtect,uProtect);
@@ -108,56 +111,182 @@ void main(){
     uPart:uniform(id), uProtect:uniform(+protect), uGlow:uniform(strength),
     uLamp:uniform(+lamp), uFinish:uniform(finish) }, { side });
 }
-export function createPainterlyBuildingMRTMaterial(u, {color, seed=0}) {
-  return raw(meshVertex, surface + `
-uniform vec3 uBase,uRim;
-uniform float uRooms,uSeed;
+const uvVertex=meshVertex.replace('out vec3 vWorld','in vec2 uv;out vec2 vUv;out vec3 vWorld')
+  .replace('vWorld=w.xyz','vUv=uv;vWorld=w.xyz');
+export function createPainterlyBuildingMRTMaterial(u){
+  const vertex=uvVertex.replace('in vec2 uv;', 'in vec2 uv;in vec4 aMeta;flat out vec4 vMeta;')
+    .replace('vUv=uv;', 'vUv=uv;vMeta=aMeta;');
+  return raw(vertex,surface+`
+in vec2 vUv;flat in vec4 vMeta;
+uniform vec3 uRim,uMid;
+uniform float uRooms,uLamps;
 void main(){
-  vec3 n=normalize(vNormal);
-  vec2 metre=vec2(abs(n.x)>.65?vWorld.z:vWorld.x,vWorld.y);
-  vec2 cells=metre/vec2(1.66,2.72)+vec2(uSeed,.17);
-  vec2 cell=floor(cells), q=abs(fract(cells)-.5), footprint=max(fwidth(cells),vec2(.005));
-  vec2 glass=1.-smoothstep(vec2(.415,.34)-footprint*.5,vec2(.415,.34)+footprint*.5,q);
-  float fidelity=1.-smoothstep(.18,.86,max(footprint.x,footprint.y));
-  float pane=glass.x*glass.y;
-  float suite=tileHash(vec2(floor(cell.x*.34),cell.y)+uSeed);
-  float room=tileHash(cell+13.);
-  float terrace=.5+.5*sin(vWorld.y*.18+floor(metre.x*.16)*.53+uSeed);
-  vec3 face=uBase*(.54+.48*max(dot(n,uLight),0.)+.21*terrace);
-  face+=uRim*(.06+.16*clamp(vWorld.y/55.,0.,1.));
-  vec3 glassColor=face*(.84+room*.36);
-  vec3 bulbs=mix(vec3(1.13,.61,.24),vec3(.35,.71,.89),smoothstep(.42,.78,suite));
-  float occupied=smoothstep(.95-uRooms*.60,.99-uRooms*.60,suite*.65+room*.35);
-  vec3 facade=mix(face*.67,glassColor+bulbs*(.20+1.8*uRooms)*occupied,pane);
-  facade=mix(face+bulbs*uRooms*.10,facade,fidelity);
-  float cap=smoothstep(.46,.85,n.y);
-  vec3 c=mix(facade,mix(face*.78,vec3(.81,.91,.98),uSnow),cap);
-  c*=keyLight()*(.88+.18*uDay);
-  pc_fragColor=vec4(atmosphere(c,.17*(1.-smoothstep(-19.,6.,vWorld.y))),1.);
-  gAux=vec4(0.);
-}`, {...u,uBase:uniform(new T.Color(color)),uSeed:uniform(seed)});
-}
-export function createWetDeckMRTMaterial(u) {
-  return raw(meshVertex,surface+`
-uniform float uWet,uLamps;
-void main(){
-  vec2 p=vWorld.xz;
-  float top=smoothstep(.6,.95,normalize(vNormal).y);
-  float track=abs(abs(mod(p.x,3.6)-1.8)-.76);
-  float wheelPath=(1.-smoothstep(.08,.46,track))*top;
-  vec2 aggregate=p*40.;
-  float grain=(tileHash(floor(aggregate))-.5)*(1.-smoothstep(.28,1.,length(fwidth(aggregate))));
-  vec3 c=mix(vec3(.103,.126,.14),vec3(.032,.052,.061),uWet)*(.94-.065*wheelPath+.085*grain);
-  float lane=abs(mod(p.x+1.8,3.6)-1.8), fw=max(.012,fwidth(p.x));
-  float dash=(1.-smoothstep(.042,.042+fw,lane))*step(2.8,mod(-p.y,7.2));
-  float edge=1.-smoothstep(.045,.045+fw,abs(abs(p.x)-6.93));
-  c=mix(c,vec3(.73,.77,.72),top*max(dash,edge)*.84);
-  c=mix(c,vec3(.73,.83,.87),top*uSnow*(.40+.57*smoothstep(.13,.37,track)));
-  c*=keyLight()*(.67+.55*uDay)*shade();
-  c+=top*uFlash*uWet*vec3(.18,.23,.32);
-  pc_fragColor=vec4(atmosphere(c,0.),1.);
-  gAux=vec4(0.,uWet*top,top,0.);
+  // Each panel carries its own metre grid, even on the curved observation decks.
+  float tint=vMeta.x,style=vMeta.y,seed=vMeta.z;
+  bool home=style==1.;
+  vec3 n=normalize(vNormal),eye=normalize(cameraPosition-vWorld);
+  float sun=max(0.,dot(n,uLight)),glance=1.-clamp(dot(n,eye),0.,1.);
+  float high=smoothstep(-25.,72.,vWorld.y);
+  vec3 stone=mix(vec3(.065,.131,.18),vec3(.27,.275,.25),tint);
+  vec3 wash=mix(uMid,uRim,.35+.28*glance);
+  vec3 face=stone*(.16+.69*uDay+.46*sun+.24*uFlash)+wash*(.14+.21*high);
+  vec3 glazing=mix(face*.55,wash,.18+.24*glance+.17*high);
+  glazing+=vec3(.91,.32,.10)*uSunset*(.08+.41*sun)*(.4+high);
+  vec2 grid=vUv/(home?vec2(2.8,3.1):vec2(1.63,3.55));
+  vec2 cell=floor(grid),q=abs(fract(grid)-.5),fw=max(fwidth(grid),vec2(.002));
+  vec2 detail=1.-smoothstep(vec2(.11),vec2(.68),fw);
+  vec2 extent=home?vec2(.31,.285):vec2(.466,.37);
+  vec2 pane=mix(2.*extent,1.-smoothstep(extent-fw*.5,extent+fw*.5,q),detail);
+  vec3 c=face;
+  if(style<2.){
+    float floorLight=tileHash(vec2(seed,cell.y));
+    float room=tileHash(cell+seed);
+    float suite=tileHash(vec2(floor(cell.x*.25),cell.y)+seed);
+    float service=home?0.:step(10.,mod(cell.y+floor(seed),11.));
+    float occupied=smoothstep(.97-uRooms*.4,1.-uRooms*.4,home?room:mix(suite,room,.27));
+    if(!home)occupied=max(occupied,step(.91,floorLight)*.94);
+    occupied*=1.-service;
+    vec3 bulb=home?mix(vec3(1.2,.52,.17),vec3(1.,.84,.50),suite):
+      mix(vec3(.24,.69,.84),vec3(.87,.93,1.),floorLight);
+    // Fade the random apartment pattern as well as the mullions, not just the pane edges.
+    vec3 lights=mix((home?vec3(.38,.23,.11):vec3(.14,.21,.25))*uRooms,
+      bulb*occupied*(.46+.68*room),detail.x*detail.y);
+    vec3 glass=glazing*(.86+.24*room*detail.x*detail.y);
+    float ledge=home?smoothstep(.29,.43,q.y)*detail.y:service*detail.y;
+    c=mix(face*(.72-.38*ledge),glass*(1.-.62*ledge),pane.x*pane.y);
+    c=c*keyLight()+lights*(.11+1.05*uRooms)*pane.x*pane.y;
+  }else if(style==3.||style==4.){
+    vec3 light=style==3.?vec3(1.,.60,.24):vec3(.24,.81,.91);
+    c=glazing*.58+light*(.22+1.23*uLamps)*(.38+.62*pane.x);
+  }else if(style==5.){
+    c=glazing*keyLight()*1.32+vec3(.09,.29,.32)*(.18+uLamps)*pane.x;
+  }else{
+    c=(style==6.?vec3(.035,.11,.082)*(.37+uDay):face*.74)*keyLight();
+  }
+  float cap=smoothstep(.36,.94,n.y);
+  c=mix(c,mix(face*.86,vec3(.74,.86,.96),uSnow)*keyLight(),cap);
+  c=mix(c,face*.44,smoothstep(.42,.95,-n.y));
+  float d=length(cameraPosition-vWorld);
+  float veil=vMeta.w+.24*(1.-smoothstep(-28.,8.,vWorld.y))+3.*smoothstep(285.,475.,d);
+  pc_fragColor=vec4(atmosphere(c,veil),1.);gAux=vec4(0.);
 }`,u);
+}
+
+export function createBillboardMRTMaterial(u,map){
+  return raw(uvVertex,surface+`
+in vec2 vUv;uniform sampler2D tPanel;uniform float uLamps;
+void main(){
+  vec3 ink=texture(tPanel,vUv).rgb;
+  float bright=max(ink.r,max(ink.g,ink.b));
+  float lamp=.84+uDay*(.09+.16*max(dot(uLight,vNormal),0.))+uLamps*(.56+.51*bright);
+  vec3 c=ink*lamp+uFlash*vec3(.04,.06,.08);
+  pc_fragColor=vec4(atmosphere(c,0.),1.);gAux=vec4(0.,0.,1.,0.);
+}`,{...u,tPanel:uniform(map)});
+}
+
+export function createCityBaseMRTMaterial(u,bays){
+  return raw(meshVertex,surface+`
+uniform vec4 uBays[3];
+uniform vec3 uRim,uMid,uTop,uFlashDir;
+uniform float uLamps,uTime,uWind;
+// Signed distance to the nearer quay, a per-bay seed and the cross-stream coordinate.
+vec3 channel(vec2 p,vec4 ends){
+  vec2 a=ends.xy,b=ends.zw,axis=normalize(b-a);
+  float s=dot(p-a,axis),x=dot(p-a,vec2(-axis.y,axis.x));
+  float edge=min(s,length(b-a)-s)+4.*sin(x*.093)+2.*cos(x*.18);
+  // Leave a strip of embankment under the riverside skyline on both sides.
+  edge=min(edge,46.+2.*sin(s*.12)-abs(x));
+  return vec3(edge,tileHash(a)*89.,x);
+}
+vec3 district(vec2 p,vec2 footprint){
+  vec2 block=p/vec2(29.,19.);
+  vec2 id=floor(block),r=abs(fract(block)-.5);
+  float slab=tileHash(id),roof=tileHash(floor(p/6.));
+  vec3 c=mix(vec3(.014,.032,.048),vec3(.051,.081,.104),slab)*(.52+roof*.6+uDay);
+  vec2 dist=(.5-r)*vec2(29.,19.);
+  vec2 road=(1.-smoothstep(vec2(.22),vec2(.68)+footprint,dist))/(1.+footprint);
+  vec2 glow=exp(-dist*.68)*.26;
+  vec2 strand=(road+glow)*(.23+uLamps);
+  c+=vec3(.98,.51,.16)*strand.x*(.35+.68*tileHash(vec2(id.x,1.)));
+  c+=vec3(.15,.63,.75)*strand.y*(.32+.54*tileHash(vec2(id.y,4.)));
+  return c*keyLight();
+}
+vec3 river(vec2 p,vec3 bay,vec2 footprint){
+  float t=uTime*(.75+uWind),aa=1.-smoothstep(.12,1.2,length(footprint));
+  float swell=sin(dot(p,vec2(.49,.24))+t)*.036+cos(dot(p,vec2(.16,-.82))-t*1.23)*.027;
+  float ripple=sin(dot(p,vec2(.57,3.9))+t*1.8+10.*swell)*.043*aa;
+  float chop=cos(dot(p,vec2(2.6,-1.3))-t*1.57)*.025*aa;
+  vec3 n=normalize(vec3((swell+chop)*(.72+.62*uWind),1.,swell+ripple));
+  vec3 eye=normalize(cameraPosition-vWorld),ray=reflect(-eye,n);
+  float y=max(0.,ray.y);
+  vec3 sky=mix(mix(uRim,uMid,smoothstep(0.,.26,y)),uTop,smoothstep(.22,.9,y));
+  float grazing=1.-clamp(dot(eye,n),0.,1.);
+  vec3 c=mix(vec3(.009,.048,.072)*(.65+uDay),sky,.23+.54*grazing*grazing);
+  float sun=pow(max(dot(ray,uLight),0.),160.);
+  float gold=pow(max(dot(ray,normalize(vec3(-.23,.12,-1.))),0.),64.);
+  float moon=pow(max(dot(ray,normalize(vec3(.21,.30,-1.))),0.),136.);
+  c+=vec3(1.,.65,.28)*(1.1*uDay*sun+uSunset*(.14+2.1*gold));
+  c+=vec3(.52,.80,1.)*(1.45*uMoon*moon+uFlash*(.26+1.9*exp(-5.*length(ray-uFlashDir))));
+  // Broken vertical light paths, projected out towards the two banks.
+  float column=(bay.z+ray.x*max(0.,bay.x)*.84+ripple*33.+swell*19.)*.145;
+  float seed=tileHash(vec2(floor(column),bay.y));
+  vec3 lamp=mix(vec3(1.,.48,.15),vec3(.13,.74,.83),smoothstep(.33,.62,seed));
+  float streak=exp(-abs(fract(column)-.5)*7.)*(.18+.78*seed);
+  c+=lamp*streak*(.24+aa*(.44+7.*ripple))*uLamps*exp(-.021*max(0.,bay.x));
+  return c;
+}
+void main(){
+  vec2 p=vWorld.xz+uOriginOffset.xz;
+  vec2 fw=max(fwidth(p),vec2(.001));
+  vec3 bay=channel(p,uBays[0]);
+  for(int i=1;i<3;i++){
+    vec3 candidate=channel(p,uBays[i]);
+    if(candidate.x>bay.x)bay=candidate;
+  }
+  float water=smoothstep(-11.,7.,bay.x);
+  vec3 c=mix(district(p,fw),river(p,bay,fw),water);
+  float veil=.12+2.6*smoothstep(195.,465.,length(cameraPosition-vWorld));
+  pc_fragColor=vec4(atmosphere(c,veil),1.);gAux=vec4(0.);
+}`,{...u,uBays:uniform(bays)});
+}
+
+export function createViaductDeckMRTMaterial(u,textures) {
+  // The deck also retains its absolute (across, station) UV for world consumers.
+  return raw(uvVertex.replace('in vec2 uv;', 'in vec2 uv1;').replace('vUv=uv;', 'vUv=uv1;'),surface+`
+uniform float uWet,uLamps;
+uniform sampler2D tNormal,tPuddle;
+in vec2 vUv;
+float stripe(float d,float halfWidth,float fw){return 1.-smoothstep(halfWidth,halfWidth+fw,d);}
+void main(){
+  vec2 p=vec2((vUv.x-.5)*14.4,vUv.y);
+  vec2 fw=max(vec2(.001),fwidth(p));
+  float wheel=1.-smoothstep(.10,.43,abs(abs(mod(p.x,3.6)-1.8)-.77));
+  vec4 asphalt=texture(tNormal,p/2.);
+  float puddle=clamp(texture(tPuddle,p/vec2(16.,32.)).r+.12*wheel,0.,1.);
+  float wet=clamp(uWet*mix(.42,1.,puddle),0.,1.);
+  vec3 n=normalize(vNormal);
+  vec3 lateral=dFdx(vWorld)*dFdy(p.y)-dFdy(vWorld)*dFdx(p.y);
+  lateral*=sign(dFdx(p.x)*dFdy(p.y)-dFdy(p.x)*dFdx(p.y));
+  vec3 right=normalize(lateral+vec3(1e-10,0.,0.)),forward=normalize(cross(n,right));
+  n=normalize(n+(right*(asphalt.r*2.-1.)+forward*(asphalt.g*2.-1.))*(.72-.61*wet));
+  float light=max(0.,dot(n,uLight)),lit=shade();
+  vec3 c=mix(vec3(.108,.129,.141),vec3(.033,.054,.064),wet)*(.65+.66*asphalt.a-.05*wheel);
+  float edge=stripe(abs(abs(p.x)-6.89),.057,fw.x);
+  float dash=stripe(abs(mod(p.x+1.8,3.6)-1.8),.058,fw.x)*step(abs(p.x),5.2);
+  dash*=stripe(abs(mod(p.y,8.)-4.),1.65,fw.y);
+  c=mix(c,vec3(.78,.81,.77),max(edge,dash)*.9);
+  c=mix(c,vec3(.75,.55,.21),stripe(abs(abs(p.x)-7.09),.027,fw.x));
+  float joint=abs(mod(p.y+20.,40.)-20.);
+  float grooves=.5+.5*cos(joint*270.);
+  c=mix(c,vec3(.13,.17,.18)+(.18*grooves+.12*asphalt.a),stripe(joint,.085,fw.y)*(1.-smoothstep(.08,.38,fw.y)));
+  c=mix(c,vec3(.75,.85,.90),uSnow*(.90-.64*wheel+.06*puddle));
+  c*=keyLight()*(.55+.51*light+.19*uDay)*lit;
+  vec3 halfDir=normalize(normalize(cameraPosition-vWorld)+uLight);
+  c+=vec3(.75,.83,.9)*pow(max(dot(n,halfDir),0.),mix(20.,108.,wet))*wet*lit;
+  c+=uFlash*wet*vec3(.18,.23,.32);
+  pc_fragColor=vec4(atmosphere(c,0.),1.);
+  gAux=vec4(0.,wet,1.,0.);
+}`,{...u,tNormal:uniform(textures.normal),tPuddle:uniform(textures.puddle)});
 }
 // FX always render into a separate, single-colour framebuffer without a depth attachment.
 export const fxDepth = `
@@ -169,3 +298,83 @@ float softVisibility(float span){
   if(gap<=0.) discard;
   return smoothstep(0.,span,gap);
 }`;
+
+export function createObstructionLights(u){
+  return raw(precision+`
+in vec3 position;in vec2 uv;in float aPhase;
+uniform mat4 modelViewMatrix,projectionMatrix;
+uniform float uTime,uLamps,uFog;
+out vec2 vQuad;out float vPower;
+void main(){
+  vec4 eye=modelViewMatrix*vec4(position,1.);
+  float d=length(eye.xyz);
+  float pulse=.12+1.88*pow(.5+.5*cos(uTime*2.54+aPhase),4.);
+  vPower=pulse*(.34+uLamps)*exp(-d*(.0018+.019*uFog*uFog))*(1.-smoothstep(330.,465.,d));
+  vQuad=uv*2.-1.;
+  eye.xy+=vQuad*(1.2+.011*d);eye.z+=.16;
+  gl_Position=projectionMatrix*eye;
+}`,precision+fxDepth+`
+in vec2 vQuad;in float vPower;out vec4 result;
+void main(){
+  float r2=dot(vQuad,vQuad);
+  float beam=2.6*exp(-r2*88.)+.48*exp(-r2*6.);
+  result=vec4(vec3(1.,.042,.017)*beam*vPower,softVisibility(.23));
+}`,u,{transparent:true,depthWrite:false,depthTest:false,blending:T.AdditiveBlending});
+}
+
+export function createSignMRTMaterial(u,map){
+  return raw(uvVertex,surface+`
+in vec2 vUv;uniform sampler2D tSign;uniform float uLamps;
+void main(){
+  vec3 ink=texture(tSign,vUv).rgb;
+  float reflectance=max(ink.r,max(ink.g,ink.b));
+  vec3 c=ink*(.75+.3*uDay+.8*uLamps*reflectance);
+  pc_fragColor=vec4(atmosphere(c,0.),1.);gAux=vec4(0.,0.,1.,0.);
+}`,{...u,tSign:uniform(map)});
+}
+export function createBarrierGlass(u){
+  return raw(uvVertex,precision+fxDepth+`
+in vec2 vUv;in vec3 vWorld,vNormal;uniform vec3 cameraPosition,uMist;
+out vec4 result;
+void main(){
+  float f=pow(max(0.,1.-abs(dot(normalize(vNormal),normalize(cameraPosition-vWorld)))),3.);
+  float band=abs(fract(vUv.x*17.)-.5);
+  float footprint=max(.00001,fwidth(vUv.x));
+  float line=(1.-smoothstep(.018,.018+footprint*17.,band))*(1.-smoothstep(.002,.04,footprint));
+  vec3 c=mix(vec3(.08,.29,.34),uMist*.8+vec3(.12,.24,.22),f);
+  result=vec4(c+line*.25,(.16+.29*f+.18*line)*softVisibility(.06));
+}`,u,{transparent:true,depthWrite:false,depthTest:false,side:T.DoubleSide,forceSinglePass:true});
+}
+export function createLowerTrafficMaterial(u){
+  return raw(uvVertex,surface+`
+in vec2 vUv;uniform float uTime,uLamps;
+void main(){
+  float side=step(.5,vUv.x),lane=floor(vUv.x*6.);
+  float trail=fract(vUv.y*.071+(side-.5)*uTime*(.64+.08*lane)+lane*.341);
+  float pair=abs(abs(fract(vUv.x*6.)-.5)-.21);
+  float glow=exp(-pair*13.)*exp(-trail*8.);
+  vec3 lamps=mix(vec3(2.2,1.64,1.04),vec3(2.1,.18,.085),side);
+  vec3 c=vec3(.064,.091,.095)+lamps*glow*(.16+1.45*uLamps);
+  pc_fragColor=vec4(atmosphere(c,0.),1.);gAux=vec4(0.,0.,1.,0.);
+}`,u);
+}
+export function createMarkerMaterial(u){
+  return raw(meshVertex.replace('out vec3 vWorld','in vec3 color; out vec3 vTint; out vec3 vWorld')
+    .replace('vWorld=w.xyz','vTint=color;vWorld=w.xyz'),surface+`
+in vec3 vTint;uniform float uLamps,uWet,uTime;
+void main(){
+  float beacon=step(vTint.g,.06);
+  float power=mix(.45+1.35*uLamps+.45*uWet,.35+2.5*pow(.5+.5*cos(uTime*4.),6.),beacon);
+  pc_fragColor=vec4(atmosphere(vTint*power,0.),1.);gAux=vec4(0.,0.,1.,0.);
+}`,u);
+}
+export function createLampHalo(u){
+  return raw(precision+`
+in vec3 position;in vec2 uv;out vec2 vUV;uniform mat4 modelViewMatrix,projectionMatrix;
+void main(){vUV=uv;vec4 eye=modelViewMatrix*vec4(position,1.);
+  eye.xy+=(uv-.5)*2.15;eye.z+=.12;gl_Position=projectionMatrix*eye;}`,
+  precision+fxDepth+`in vec2 vUV;uniform float uLamps;out vec4 result;
+void main(){float r=length(vUV-.5)*2.;
+  result=vec4(1.,.75,.44,max(0.,exp(-r*r*6.)-.0025)*uLamps*.38*softVisibility(.10));}`,
+  u,{transparent:true,depthTest:false,depthWrite:false,blending:T.AdditiveBlending});
+}

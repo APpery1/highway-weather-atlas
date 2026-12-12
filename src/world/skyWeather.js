@@ -111,7 +111,8 @@ void main(){
 const particleVertex=precision+`
 in vec3 position;in vec4 seed;
 uniform mat4 viewMatrix,projectionMatrix;
-uniform vec3 cameraPosition,uTravel;
+uniform vec3 cameraPosition,uTravel,uRainPhase,uMistPhase;
+uniform float uDeckY;
 uniform float uKind,uTime,uWind,uSpeedNorm,uAmount;
 out vec2 vQuad;out float vOpacity,vVariant;
 void main(){
@@ -135,9 +136,10 @@ void main(){
     size=uKind>4.5?vec2(2.+s*3.,.14):vec2(7.+s*6.,.9+s);
     tilt=0.;vOpacity=uKind>4.5?.21:.17;
   }
-  vec3 center=cameraPosition+mod(seed.xyz*box+velocity-cameraPosition+box*.5,box)-box*.5;
-  if(uKind>3.5)center.y=uKind>4.5?.24+s*.42:1.8+seed.y*6.;
-  vOpacity*=smoothstep(0.,2.,center.y+1.)*(1.-smoothstep(.78,1.,max(abs(center.x-cameraPosition.x)*2./box.x,abs(center.z-cameraPosition.z)*2./box.z)));
+  vec3 phase=uKind>3.5?uMistPhase:uRainPhase;
+  vec3 center=cameraPosition+mod(seed.xyz*box+velocity-cameraPosition-phase+box*.5,box)-box*.5;
+  if(uKind>3.5)center.y=uDeckY+(uKind>4.5?.24+s*.42:1.8+seed.y*6.);
+  vOpacity*=smoothstep(0.,2.,center.y-uDeckY+1.)*(1.-smoothstep(.78,1.,max(abs(center.x-cameraPosition.x)*2./box.x,abs(center.z-cameraPosition.z)*2./box.z)));
   vec4 eye=viewMatrix*vec4(center,1.);
   vec2 axis=normalize(vec2(tilt,1.));
   if(uKind<.5 || (uKind>1.5 && uKind<2.5)){
@@ -236,7 +238,9 @@ export function createSkyWeather(renderer,main,fxScene,u){
       {side:T.BackSide,depthTest:false,depthWrite:false}));
   sky.renderOrder=-100;sky.frustumCulled=false;main.add(sky);
   const fx=new T.Group();fxScene.add(fx);
-  const travel=uniform(new T.Vector3()), env={...u,uTravel:travel};
+  const travel=uniform(new T.Vector3()),rainPhase=new T.Vector3(),mistPhase=new T.Vector3();
+  const env={...u,uTravel:travel,uRainPhase:uniform(rainPhase),uMistPhase:uniform(mistPhase)};
+  const focus=new T.Vector3(),heading=new T.Vector3(0,0,-1),right=new T.Vector3(1,0,0);
   const pools=[2400,1600,170,100,36,94].map((n,i)=>particlePool(fx,env,i,n,rng));
   const boltMat=raw(boltVertex,boltFragment,u,{transparent:true,depthTest:false,depthWrite:false,
     side:T.DoubleSide,forceSinglePass:true,blending:T.AdditiveBlending});
@@ -254,13 +258,20 @@ export function createSkyWeather(renderer,main,fxScene,u){
   }
   function strike(i=1,energy=1){
     zone=Math.max(0,Math.min(2,Math.trunc(i)||0));age=0;power=energy;
-    u.uFlashDir.value.set(bolts[zone].position.x,32,-98).normalize();
+    const bolt=bolts[zone];bolt.position.copy(focus).addScaledVector(heading,98).addScaledVector(right,(zone-1)*53);
+    u.uFlashDir.value.copy(bolt.position).sub(focus);u.uFlashDir.value.y+=32;u.uFlashDir.value.normalize();
   }
   return {
     triggerLightning:strike,
+    follow(p,t,r){focus.copy(p);heading.copy(t);right.copy(r);},
+    recenter(delta){
+      focus.sub(delta);for(const bolt of bolts)bolt.position.sub(delta);
+      const o=u.uOriginOffset.value;
+      rainPhase.set(o.x%44,o.y%23,o.z%61);mistPhase.set(o.x%84,o.y%5,o.z%85);
+    },
     step(dt,s,speed){
       const v=travel.value;
-      v.x+=dt*(1.5+s.wind*19);v.y-=dt*(7.9*s.fallSpeed);v.z+=dt*(1.6+speed*.093);
+      v.x+=dt*(1.5+s.wind*19);v.y-=dt*(7.9*s.fallSpeed);v.z+=dt*1.6;
       age+=dt;next-=dt*(s.thunder+s.typhoon*.28);
       if(next<=0){strike(Math.floor(rng()*3),s.thunder>.1?1:.38);next=4.4+rng()*7.3;}
       pulse(s);

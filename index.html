@@ -8,14 +8,20 @@
     <title>高架环游 · 全天候观测台</title>
   </head>
   <body>
-    <canvas id="observatory" aria-label="高架桥全天候三维校准舞台"></canvas>
+    <canvas id="observatory" aria-label="四车道高架巡航"></canvas>
     <header class="identity">
       <div class="station"><i></i> HIGHWAY ATLAS <span>/</span> NO. 01</div>
       <h1>高架环游<span>全天候观测台</span></h1>
       <div class="telemetry"><b id="fps">··</b> FPS <span>／</span> <b id="simStatus">巡航</b></div>
-      <label class="speed"><output id="speedValue" for="speed">080</output><span>KM/H</span>
-        <input id="speed" type="range" min="0" max="220" value="80" aria-label="模拟车速" title="模拟车速 [W / S]">
-      </label>
+      <div class="instruments">
+        <label class="speed"><output id="speedValue" for="speed">090</output><span>KM/H</span>
+          <input id="speed" type="range" min="0" max="220" value="90" aria-label="巡航车速" title="巡航车速 [W / S]">
+        </label>
+        <div id="lanes" role="img" aria-label="第 2 车道，共 4 条">
+          <i></i><i class="current"></i><i></i><i></i>
+        </div>
+        <div class="route"><span id="section">观景高架</span><span><b id="distance">0.00</b> KM</span></div>
+      </div>
     </header>
     <aside class="weather-board" aria-label="天气与画面控制">
       <div class="board-title"><span>气象台</span><small>ATMOSPHERE</small><b id="weatherIndex">01 / 06</b></div>
@@ -29,6 +35,7 @@
       </div>
     </aside>
     <footer><div class="caption"><i></i><span>校准物 <b>01</b></span><strong>翡翠星仪</strong></div>
+      <div class="controls"><kbd>A/D</kbd> 切道 · <kbd>W/S</kbd> 调速 · <kbd>V</kbd> 视角 · <kbd>P</kbd> 画意 · <kbd>1-6</kbd> 天气</div>
       <div class="shot"><span id="cameraLabel"></span><b id="shotNumber">01</b> / 03</div></footer>
     <div id="fault" role="alert" hidden></div>
     <script type="module" src="./src/main.js"></script>

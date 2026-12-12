@@ -3,8 +3,12 @@ import './ui/styles.css';
 import { createWeatherMachine,weatherKeys,weatherPresets } from './config/weather.js';
 import { frameUniforms,syncWeather } from './graphics/mrtMaterials.js';
 import { createPipeline } from './graphics/postPipeline.js';
+import { createCityTextures,createRoadTextures } from './graphics/textures.js';
 import { createSkyWeather } from './world/skyWeather.js';
-import { createLookdevStage } from './world/lookdevStage.js';
+import { createCruiseTotem } from './world/lookdevStage.js';
+import { createViaductSystem } from './world/viaduct.js';
+import { createCityscapeSystem } from './world/cityscape.js';
+import { LANE_COUNT,laneOffset,sampleLane } from './world/trackMath.js';
 
 const $=id=>document.getElementById(id);
 const debug=new URLSearchParams(location.search).get('debug')==='1';
@@ -25,15 +29,23 @@ function boot(){
   const machine=createWeatherMachine(),s=machine.state;
   const camera=new T.PerspectiveCamera(48,1,u.uClip.value.x,u.uClip.value.y);
   const pipeline=createPipeline(renderer,u),sky=createSkyWeather(renderer,scene,fx,u);
-  const stage=createLookdevStage(scene,fx,u);
+  const textures=createRoadTextures(renderer),viaduct=createViaductSystem(scene,fx,u,textures);
+  const cityTextures=createCityTextures(renderer),cityscape=createCityscapeSystem(scene,fx,u,cityTextures);
+  const totem=createCruiseTotem(scene,fx,u);
   const shots=[
-    {eye:[1.65,2.14,7.5],focus:[-.49,2.56,-6.6],fov:48,label:'追尾主视角'},
-    {eye:[5.4,2.04,4.85],focus:[-.37,1.67,-.9],fov:42,label:'电影侧后视角'},
-    {eye:[.2,1.18,8.6],focus:[-.8,9.8,-16],fov:65,label:'天际全景'}
+    {eye:[1.05,2.62,7.45],focus:[.24,2.18,-9],fov:48,label:'追尾纵深'},
+    {eye:[4.9,1.84,4.85],focus:[-.32,1.65,-1.55],fov:42,label:'电影侧后方'},
+    {eye:[2.25,.62,5.65],focus:[1,2.23,-5],fov:63,label:'低机位狂飙'}
   ];
-  let painterly=true,preset=0,speed=80,paused=false,time=0,yaw=0,pitch=0,fps=0;
+  const themeNames={open:'观景高架',cableBridge:'云江斜拉桥',barrier:'弧形声屏障'};
+  let painterly=true,preset=0,speed=90,paused=false,time=0,yaw=0,pitch=0,fps=0;
+  let distanceS=0,lane=1,targetLane=1,laneVelocity=0,lean=0,shotSide=1;
+  let previousS=distanceS,previousLane=lane,previousLean=lean;
   let last=0,accumulator=0,frameId=0,hudTime=-1,dirty=true;
-  const stepSize=1/60,keys=new Set(),focus=new T.Vector3(),direction=new T.Spherical(),v=new T.Vector3();
+  const stepSize=1/60,maxLean=T.MathUtils.degToRad(22),keys=new Set();
+  const track=sampleLane(distanceS,lane),view=sampleLane(distanceS,lane);
+  const origin=u.uOriginOffset.value,delta=new T.Vector3(),focus=new T.Vector3();
+  const laneLights=$('lanes').children;
   const swatches=['#7496a7','#83bbab','#8395c5','#ddb675','#c5dfe3','#bdad8b'];
   const buttons=weatherKeys.map((key,i)=>{
     const b=document.createElement('button'),swatch=document.createElement('i');
@@ -44,23 +56,51 @@ function boot(){
   function setWeather(key,instant=false){machine.setWeather(key,instant);dirty=true;}
   function setPainterly(enabled){painterly=!!enabled;pipeline.setPainterly(painterly);dirty=true;}
   function setSpeed(kmh){if(Number.isFinite(kmh))speed=clamp(kmh,0,220);dirty=true;}
-  function cameraPose(){
-    const shot=shots[preset];camera.position.fromArray(shot.eye);
-    focus.fromArray(shot.focus);direction.setFromVector3(v.copy(focus).sub(camera.position));
-    direction.theta+=yaw;direction.phi=clamp(direction.phi+pitch,.25,Math.PI-.25);
-    focus.copy(camera.position).add(v.setFromSpherical(direction));camera.lookAt(focus);
-    const narrow=clamp((1.15-camera.aspect)/.72,0,1);
-    if(narrow){
-      camera.position.addScaledVector(v.copy(camera.position).sub(focus).normalize(),narrow*(preset===2?1.4:2.8));
-      camera.lookAt(focus);
+  function syncTrack(){
+    const {pos,tangent,right}=sampleLane(distanceS,lane,0,track);
+    pos.sub(origin);
+    if(Math.hypot(pos.x,pos.z)>2000){
+      delta.set(pos.x,0,pos.z);
+      // The viaduct owns the shared absolute origin; shift it exactly once, before particle phases.
+      viaduct.recenter(delta.x,delta.y,delta.z);
+      cityscape.recenter(delta);sky.recenter(delta);totem.recenter(delta);
+      pos.sub(delta);view.pos.sub(delta);camera.position.sub(delta);focus.sub(delta);
     }
-    camera.fov=shot.fov+narrow*6;camera.updateProjectionMatrix();
+    sky.follow(pos,tangent,right);
+  }
+  function resetInterpolation(){
+    previousS=distanceS;previousLane=lane;previousLean=lean;
+  }
+  function teleport(metres){
+    if(!Number.isFinite(metres))throw new RangeError('Invalid distance');
+    distanceS=metres;resetInterpolation();syncTrack();dirty=true;draw();
+  }
+  function setLane(index,instant=true){
+    if(!Number.isFinite(index))throw new RangeError('Invalid lane');
+    targetLane=clamp(Math.round(index),0,LANE_COUNT-1);dirty=true;
+    if(instant){
+      lane=targetLane;laneVelocity=lean=0;shotSide=lane<1.5?1:-1;
+      resetInterpolation();syncTrack();draw();
+    }
+  }
+  function cameraPose(laneNow,roll){
+    const {pos,tangent,right,up}=view,shot=shots[preset],eye=shot.eye,aim=shot.focus;
+    const narrow=clamp((1.15-camera.aspect)/.72,0,1);
+    // Keep the eye inside the parapet, trading lateral reach for trailing distance.
+    const side=preset===0?1:shotSide,x=laneOffset(laneNow);
+    const lateral=clamp(eye[0]*side,-6.55-x,6.55-x);
+    const back=Math.sqrt(eye[2]**2+eye[0]**2-lateral**2)+narrow*2.8;
+    camera.position.copy(pos).addScaledVector(right,lateral).addScaledVector(up,eye[1]).addScaledVector(tangent,-back);
+    focus.copy(pos).addScaledVector(right,aim[0]*side).addScaledVector(up,aim[1]).addScaledVector(tangent,-aim[2]);
+    camera.up.copy(up);camera.lookAt(focus);
+    camera.rotateY(yaw);camera.rotateX(-pitch);camera.rotateZ(roll*(preset===0?.14:.06));
+    camera.fov=shot.fov+(preset===0?10*speed/220:0);camera.updateProjectionMatrix();
   }
   function setCamera(index){
-    preset=clamp(Math.trunc(index)||0,0,2);yaw=pitch=0;cameraPose();dirty=true;
+    preset=clamp(Math.trunc(index)||0,0,2);shotSide=lane<1.5?1:-1;yaw=pitch=0;dirty=true;
   }
   function trigger(zone=1){sky.triggerLightning(zone);dirty=true;}
-  function pause(value){paused=!!value;accumulator=0;last=performance.now();dirty=true;}
+  function pause(value){paused=!!value;accumulator=0;last=performance.now();resetInterpolation();dirty=true;}
   function hud(){
     const n=weatherKeys.indexOf(s.weatherKey);
     buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===n)));
@@ -70,20 +110,46 @@ function boot(){
     $('progressValue').textContent=s.transitioning?`${Math.round(s.transitionProgress*100)}%`:'稳定';
     $('paint').setAttribute('aria-pressed',String(painterly));
     $('speedValue').textContent=String(Math.round(speed)).padStart(3,'0');$('speed').value=Math.round(speed);
+    $('speedValue').classList.toggle('fast',speed>160);
+    $('distance').textContent=(distanceS/1000).toFixed(2);
+    $('section').textContent=themeNames[track.zone];
+    const current=Math.round(lane);
+    $('lanes').setAttribute('aria-label',`第 ${current+1} 车道，共 ${LANE_COUNT} 条`);
+    for(let i=0;i<LANE_COUNT;i++){
+      laneLights[i].classList.toggle('current',i===current);
+      laneLights[i].classList.toggle('target',i===targetLane);
+    }
     $('fps').textContent=Math.round(fps);$('simStatus').textContent=paused?'暂停':'巡航';
     $('shotNumber').textContent=`0${preset+1}`;$('cameraLabel').textContent=shots[preset].label;
   }
   function tick(){
-    speed=clamp(speed+stepSize*((keys.has('KeyW')?28:0)-(keys.has('KeyS')?42:0)),0,220);
+    resetInterpolation();
+    const throttle=keys.has('KeyW')||keys.has('ArrowUp'),brake=keys.has('KeyS')||keys.has('ArrowDown');
+    speed=clamp(speed+stepSize*(brake?-42:throttle?28:0),0,220);
+    distanceS+=speed*stepSize/3.6;
+    // Critically damped lateral spring, in lanes per second. Road bank is already in the frame.
+    const omega=9;
+    laneVelocity+=stepSize*(omega*omega*(targetLane-lane)-2*omega*laneVelocity);
+    lane=clamp(lane+stepSize*laneVelocity,0,LANE_COUNT-1);
+    if(Math.abs(lane-targetLane)+Math.abs(laneVelocity)<1e-5){lane=targetLane;laneVelocity=0;}
+    const desired=clamp(-laneVelocity*.115,-maxLean,maxLean);
+    lean+=(desired-lean)*.22;
+    syncTrack();
     time+=stepSize;machine.update(stepSize);sky.step(stepSize,s,speed);
   }
   function advance(seconds){
     accumulator+=seconds;
     while(accumulator+1e-10>=stepSize){tick();accumulator-=stepSize;}
   }
-  function draw(){
-    syncWeather(u,s,time,speed);stage.update(time,s.wind,speed);sky.present(s);
-    pipeline.render(scene,fx,camera);
+  function draw(alpha=1){
+    const metres=T.MathUtils.lerp(previousS,distanceS,alpha),laneNow=T.MathUtils.lerp(previousLane,lane,alpha);
+    const roll=T.MathUtils.lerp(previousLean,lean,alpha);
+    const {pos,tangent,right,up}=sampleLane(metres,laneNow,0,view);
+    pos.sub(origin);u.uDeckY.value=pos.y;
+    viaduct.update(metres);cityscape.update(metres,pos);
+    totem.setPose(pos,tangent,right,up,roll);cameraPose(laneNow,roll);
+    syncWeather(u,s,time,speed);totem.update(time,s.wind,speed);sky.present(s);
+    pipeline.render(scene,fx,camera,pos);
     if(debug){for(let i=0,e;(e=gl.getError())!==gl.NO_ERROR && i<16;i++)webglErrors++;}
     const now=performance.now();
     if(dirty||now-hudTime>140){hud();hudTime=now;}
@@ -92,7 +158,7 @@ function boot(){
   function resize(){
     const w=Math.max(1,canvas.clientWidth),h=Math.max(1,canvas.clientHeight);
     renderer.setPixelRatio(Math.min(Math.max(1,window.devicePixelRatio||1),1.5));
-    renderer.setSize(w,h,false);camera.aspect=w/h;cameraPose();
+    renderer.setSize(w,h,false);camera.aspect=w/h;
     pipeline.resize(gl.drawingBufferWidth,gl.drawingBufferHeight);dirty=true;
   }
   function frame(now){
@@ -101,36 +167,42 @@ function boot(){
       if(elapsed>0)fps=fps?(fps*.91+Math.min(240,1/elapsed)*.09):1/elapsed;
       advance(Math.min(elapsed,.2));
     }
-    if(!paused||dirty)draw();
+    if(!paused||dirty)draw(paused?1:clamp(accumulator/stepSize,0,1));
     frameId=requestAnimationFrame(frame);
   }
   on($('paint'),'click',()=>setPainterly(!painterly));on($('view'),'click',()=>setCamera((preset+1)%3));
   on($('bolt'),'click',()=>trigger());on($('speed'),'input',e=>setSpeed(e.target.valueAsNumber));
   on(window,'keydown',e=>{
     if(e.ctrlKey||e.metaKey||e.altKey)return;
-    if(e.code==='KeyW'||e.code==='KeyS')keys.add(e.code);
-    if(e.code==='Space')e.preventDefault();
+    if(e.code==='KeyW'||e.code==='KeyS'||e.code==='ArrowUp'||e.code==='ArrowDown')keys.add(e.code);
+    if(e.code==='Space'||e.code.startsWith('Arrow'))e.preventDefault();
     if(e.repeat)return;
-    if(/^Digit[1-6]$/.test(e.code))setWeather(weatherKeys[+e.code.slice(-1)-1]);
+    if(e.code==='KeyA'||e.code==='ArrowLeft')setLane(targetLane-1,false);
+    else if(e.code==='KeyD'||e.code==='ArrowRight')setLane(targetLane+1,false);
+    else if(/^Digit[1-6]$/.test(e.code))setWeather(weatherKeys[+e.code.slice(-1)-1]);
     else if(e.code==='KeyP')setPainterly(!painterly);
     else if(e.code==='KeyV')setCamera((preset+1)%3);
     else if(e.code==='KeyL')trigger();
     else if(e.code==='Space')pause(!paused);
   });
   on(window,'keyup',e=>keys.delete(e.code));on(window,'blur',()=>keys.clear());
-  on(document,'visibilitychange',()=>{last=0;accumulator=0;keys.clear();});
+  on(document,'visibilitychange',()=>{last=0;accumulator=0;resetInterpolation();keys.clear();});
   let pointer=null,px=0,py=0;
   on(canvas,'pointerdown',e=>{pointer=e.pointerId;px=e.clientX;py=e.clientY;canvas.setPointerCapture(pointer);});
   on(canvas,'pointermove',e=>{
     if(pointer!==e.pointerId)return;
     yaw=clamp(yaw-(e.clientX-px)*.003,-1.12,1.12);pitch=clamp(pitch+(e.clientY-py)*.003,-.62,.62);
-    px=e.clientX;py=e.clientY;cameraPose();dirty=true;
+    px=e.clientX;py=e.clientY;dirty=true;
   });
   on(canvas,'lostpointercapture',()=>{pointer=null;});
   on(window,'resize',resize);
   function state(){
+    const {activeChunks,recenterCount,seamMaxError}=viaduct.getMetrics();
     return {weatherKey:s.weatherKey,weatherLabel:s.label,transitioning:s.transitioning,transitionProgress:s.transitionProgress,
       painterlyEnabled:painterly,cameraPreset:preset,speedKmh:speed,fps,drawCalls:renderer.info.render.calls,
+      distanceS,lane,targetLane,sectionTheme:track.zone,activeViaductChunks:activeChunks,recenterCount,seamMaxError,
+      activeCityChunks:cityscape.getMetrics().activeChunks,
+      gpuGeometries:renderer.info.memory.geometries,gpuTextures:renderer.info.memory.textures,
       triangles:renderer.info.render.triangles,mrtActive:pipeline.mrtActive,rt0Type:pipeline.rt0Type,webglErrors,consoleErrors,pageErrors};
   }
   function samplePixels(){
@@ -149,15 +221,17 @@ function boot(){
   }
   if(debug)window.__HIGHWAY_DEBUG__=Object.freeze({
     setWeather,setTransitionSnapshot(from,to,progress){machine.setTransitionSnapshot(from,to,progress);dirty=true;},
-    setPainterly,setCameraPreset:setCamera,setSimulatedSpeed:setSpeed,triggerLightning:trigger,pause,
+    setPainterly,setCameraPreset:setCamera,setSimulatedSpeed:setSpeed,triggerLightning:trigger,pause,teleport,setLane,
     step(dtSeconds,count=1){
-      if(!Number.isFinite(dtSeconds)||dtSeconds<0||!Number.isSafeInteger(count)||count<0)throw new RangeError('Invalid step');
+      if(!Number.isFinite(dtSeconds*count)||!Number.isFinite(dtSeconds)||dtSeconds<0||!Number.isSafeInteger(count)||count<0)throw new RangeError('Invalid step');
       advance(dtSeconds*count);dirty=true;draw();
     },getState:state,samplePixels
   });
-  resize();draw();frameId=requestAnimationFrame(frame);
+  syncTrack();resize();draw();frameId=requestAnimationFrame(frame);
   function dispose(){
-    cancelAnimationFrame(frameId);abort.abort();stage.dispose();sky.dispose();pipeline.dispose();renderer.dispose();
+    cancelAnimationFrame(frameId);abort.abort();
+    totem.dispose();cityscape.dispose();cityTextures.dispose();viaduct.dispose();textures.dispose();
+    sky.dispose();pipeline.dispose();renderer.dispose();
     if(debug){delete window.__HIGHWAY_DEBUG__;console.error=originalError;}
   }
   on(window,'pagehide',e=>{if(!e.persisted)dispose();});import.meta.hot?.dispose(dispose);
