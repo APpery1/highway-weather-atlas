@@ -12,7 +12,7 @@ import { createViaductSystem } from './world/viaduct.js';
 import { createCityscapeSystem } from './world/cityscape.js';
 import { LANE_COUNT, laneOffset, sampleLane } from './world/trackMath.js';
 import { createSoundEngine } from './audio/soundEngine.js';
-import { createHUD } from './ui/hud.js';
+import { createHUD, isFullscreen, toggleFullscreen } from './ui/hud.js';
 
 const $ = id => document.getElementById(id);
 const debug = new URLSearchParams(location.search).get('debug') === '1';
@@ -324,7 +324,11 @@ function boot() {
       pitch = clamp(pitch + dy * .003, -limit, limit);
       dirty = true;
     },
-    onBlur() { braking = throttling = false; }
+    onBlur() { braking = throttling = false; },
+    onFullscreenChange(active) {
+      resize();
+      notify(active ? '已进入全屏' : '已退出全屏', 1.2);
+    }
   });
 
   function syncHud() {
@@ -591,7 +595,7 @@ function boot() {
     const { audioUnlocked, audioMuted, radioEnabled, gear, rpmNorm } = sound.getState();
     return {
       weatherKey: s.weatherKey, weatherLabel: s.label, transitioning: s.transitioning, transitionProgress: s.transitionProgress,
-      paused, pauseMenuOpen: hud.isPauseMenuOpen(), firstPerson: preset === 3,
+      paused, pauseMenuOpen: hud.isPauseMenuOpen(), fullscreen: isFullscreen(), firstPerson: preset === 3,
       painterlyEnabled: painterly, cameraPreset: preset, speedKmh: speed, fps, drawCalls: renderer.info.render.calls,
       distanceS, lane, targetLane, sectionTheme: track.zone, activeViaductChunks: activeChunks, recenterCount, seamMaxError,
       gameMode, activeTraffic: traffic.active, trafficMax: traffic.max, trafficAvoidances: traffic.avoidances,
@@ -639,7 +643,7 @@ function boot() {
       }
       setSpeed(kmh);
     },
-    setMode, resetRun, setAudioMuted, setRadioEnabled, setPauseMenuOpen,
+    setMode, resetRun, setAudioMuted, setRadioEnabled, setPauseMenuOpen, toggleFullscreen,
     spawnTrafficTest(laneIndex, relMeters, speedKmh, archetypeIndex = 0) {
       dirty = true; return traffic.spawnTrafficTest(distanceS, laneIndex, relMeters, speedKmh, archetypeIndex);
     },

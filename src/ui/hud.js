@@ -3,6 +3,65 @@ import { LANE_COUNT } from '../world/trackMath.js';
 
 const SWATCHES = ['#7496a7', '#83bbab', '#8395c5', '#ddb675', '#c5dfe3', '#bdad8b'];
 
+function isTouchDevice() {
+  return typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+}
+
+export function tryLockLandscape() {
+  try {
+    const p = screen.orientation?.lock?.('landscape');
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch {}
+}
+
+function requestDocumentFullscreen() {
+  const root = document.documentElement;
+  if (!root) return null;
+  if (root.requestFullscreen) {
+    try {
+      return root.requestFullscreen({ navigationUI: 'hide' });
+    } catch {
+      return root.requestFullscreen();
+    }
+  }
+  if (root.webkitRequestFullscreen) {
+    return root.webkitRequestFullscreen();
+  }
+  return null;
+}
+
+export function isFullscreen() {
+  return !!(document.fullscreenElement || document.webkitFullscreenElement);
+}
+
+export function isFullscreenSupported() {
+  const root = document.documentElement;
+  return !!(root && (root.requestFullscreen || root.webkitRequestFullscreen));
+}
+
+export function toggleFullscreen() {
+  const root = document.documentElement;
+  if (!root) return false;
+  try {
+    if (isFullscreen()) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (!exit) return false;
+      const p = exit.call(document);
+      if (p?.catch) p.catch(() => {});
+      return true;
+    }
+    const request = root.requestFullscreen || root.webkitRequestFullscreen;
+    if (!request) return false;
+    const p = requestDocumentFullscreen();
+    if (p?.catch) p.catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function createHUD(actions) {
   const $ = id => document.getElementById(id);
   const abort = new AbortController();
@@ -21,6 +80,7 @@ export function createHUD(actions) {
   const progressValue = $('progressValue');
   const viewBtn = $('view');
   const boltBtn = $('bolt');
+  const fullscreenBtn = $('fullscreen');
   const muteBtn = $('mute');
   const radioBtn = $('radio');
   const modeBtn = $('mode');
@@ -48,6 +108,7 @@ export function createHUD(actions) {
   const cameraOptions = pauseModal.querySelectorAll('[data-camera]');
   const pauseMute = $('pauseMute');
   const pauseRadio = $('pauseRadio');
+  const pauseFullscreen = $('pauseFullscreen');
 
   // Mobile compact top bar & collapsible weather drawer controls
   const drawerToggleBtn = $('drawerToggle');
@@ -63,11 +124,15 @@ export function createHUD(actions) {
   const touchRightBtn = $('touchRight');
   const touchBrakeBtn = $('touchBrake');
   const touchThrottleBtn = $('touchThrottle');
+  const rotateEnterLandscapeBtn = $('rotateEnterLandscape');
+  const rotateDismissBtn = $('rotateDismiss');
 
   let drawerOpen = false;
   let isCrashing = false;
   let touchThrottle = false;
   let touchBrake = false;
+  let fullscreenActive = isFullscreen();
+  let renderedFullscreen = null;
   const heldKeys = new Set();
   const inputSnapshot = { throttle: false, brake: false };
   const clearHooks = [];
@@ -75,6 +140,65 @@ export function createHUD(actions) {
   function gesture() {
     actions.onUserGesture?.();
   }
+
+  function syncFullscreenUI(active = isFullscreen()) {
+    fullscreenActive = active;
+    if (renderedFullscreen === active) return;
+    renderedFullscreen = active;
+    if (fullscreenBtn) {
+      fullscreenBtn.setAttribute('aria-pressed', String(active));
+      fullscreenBtn.title = active ? '退出全屏 [F]' : '切换全屏 [F]';
+      if (fullscreenBtn.firstChild?.nodeType === Node.TEXT_NODE) {
+        fullscreenBtn.firstChild.nodeValue = active ? '退出 ' : '全屏 ';
+      }
+    }
+    if (pauseFullscreen) {
+      pauseFullscreen.setAttribute('aria-pressed', String(active));
+    }
+  }
+
+  if (!isFullscreenSupported()) {
+    if (fullscreenBtn) fullscreenBtn.hidden = true;
+    if (pauseFullscreen) pauseFullscreen.hidden = true;
+  }
+  syncFullscreenUI(fullscreenActive);
+
+  const handleFullscreenChange = () => {
+    const active = isFullscreen();
+    const changed = active !== fullscreenActive;
+    syncFullscreenUI(active);
+    if (active && isTouchDevice()) tryLockLandscape();
+    if (changed) actions.onFullscreenChange?.(active);
+  };
+  on(document, 'fullscreenchange', handleFullscreenChange);
+  on(document, 'webkitfullscreenchange', handleFullscreenChange);
+
+  function enterLandscapeFullscreen() {
+    if (isFullscreen()) {
+      tryLockLandscape();
+      return;
+    }
+    let p = null;
+    try {
+      p = requestDocumentFullscreen();
+    } catch {
+      p = null;
+    }
+    if (p && typeof p.then === 'function') {
+      p.then(tryLockLandscape, () => { tryLockLandscape(); }).catch(() => {});
+    } else {
+      tryLockLandscape();
+    }
+  }
+
+  on(rotateEnterLandscapeBtn, 'click', () => {
+    gesture();
+    enterLandscapeFullscreen();
+  });
+  on(rotateDismissBtn, 'click', () => {
+    gesture();
+    document.body.classList.add('portrait-dismissed');
+  });
 
   function setDrawerOpen(open) {
     drawerOpen = !!open;
@@ -118,6 +242,7 @@ export function createHUD(actions) {
   for (const btn of cameraOptions) on(btn, 'click', () => actions.setCamera(Number(btn.dataset.camera)));
   on(pauseMute, 'click', actions.toggleMute);
   on(pauseRadio, 'click', actions.toggleRadio);
+  on(pauseFullscreen, 'click', () => { gesture(); toggleFullscreen(); });
   on($('pauseRestart'), 'click', () => {
     gesture();
     actions.resetRun();
@@ -145,6 +270,7 @@ export function createHUD(actions) {
   // Desktop & drawer action bindings
   on(viewBtn, 'click', () => { gesture(); actions.cycleCamera(); });
   on(boltBtn, 'click', () => { gesture(); actions.triggerLightning(); });
+  on(fullscreenBtn, 'click', () => { gesture(); toggleFullscreen(); });
   on(muteBtn, 'click', () => { gesture(); actions.toggleMute(); });
   on(radioBtn, 'click', () => { gesture(); actions.toggleRadio(); });
   on(modeBtn, 'click', () => { gesture(); actions.toggleMode(); });
@@ -278,6 +404,7 @@ export function createHUD(actions) {
     else if (/^Digit[1-6]$/.test(e.code)) actions.setWeather(weatherKeys[Number(e.code.slice(-1)) - 1]);
     else if (e.code === 'KeyV') actions.cycleCamera();
     else if (e.code === 'KeyL') actions.triggerLightning();
+    else if (e.code === 'KeyF' && !e.shiftKey) toggleFullscreen();
     else if (e.code === 'KeyM') actions.toggleMode();
     else if (e.code === 'KeyR') actions.resetRun();
     else if (e.code === 'KeyN') actions.toggleMute();
@@ -328,6 +455,7 @@ export function createHUD(actions) {
     for (const btn of cameraOptions) btn.setAttribute('aria-pressed', String(Number(btn.dataset.camera) === vm.cameraPreset));
     pauseMute.setAttribute('aria-pressed', String(soundOn));
     pauseRadio.setAttribute('aria-pressed', String(vm.radioEnabled));
+    syncFullscreenUI(isFullscreen());
     if (muteBtn) muteBtn.setAttribute('aria-pressed', String(soundOn));
     if (radioBtn) radioBtn.setAttribute('aria-pressed', String(vm.radioEnabled));
     if (modeBtn) modeBtn.setAttribute('aria-pressed', String(isChallenge));
@@ -425,6 +553,8 @@ export function createHUD(actions) {
     isPauseMenuOpen: () => pauseModal.open,
     setDrawerOpen,
     isDrawerOpen,
+    isFullscreen,
+    toggleFullscreen,
     dispose
   };
 }
