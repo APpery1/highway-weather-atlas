@@ -1,4 +1,5 @@
 import { weatherKeys, weatherPresets } from '../config/weather.js';
+import { createKeybinds, formatKeyCode } from '../config/keybinds.js';
 import { LANE_COUNT } from '../world/trackMath.js';
 
 const SWATCHES = ['#a993fc', '#00e5a0', '#5471cd', '#ffd426', '#b6ecff', '#bbaba2'];
@@ -110,6 +111,12 @@ export function createHUD(actions) {
   const pauseModal = $('pauseModal');
   const startScreen = $('startScreen');
   const guideModal = $('guideModal');
+  const keybindModal = $('keybindModal');
+  const keybindStatus = $('keybindStatus');
+  const keybindHelp = keybindStatus.textContent;
+  const keybindButtons = new Map();
+  const keys = createKeybinds();
+  const compactHUD = window.matchMedia('(hover: none) and (pointer: coarse), (max-width: 900px), (max-height: 520px)');
   const modeOptions = document.querySelectorAll('[data-mode]');
   const cameraOptions = pauseModal.querySelectorAll('[data-camera]');
   const pauseMute = $('pauseMute');
@@ -156,13 +163,13 @@ export function createHUD(actions) {
   let isCrashing = false;
   let isChallengeGameOver = false;
   let isSettlementOpen = false;
-  let touchThrottle = false;
-  let touchBrake = false;
   let fullscreenActive = isFullscreen();
   let renderedFullscreen = null;
-  const heldKeys = new Set();
-  const inputSnapshot = { throttle: false, brake: false };
-  const clearHooks = [];
+  let recording = null, overloadHint = '', crashHint = '';
+  // Keyboard codes (strings) and captured pointers (numbers) have disjoint identities.
+  const heldSteers = new Map();
+  const throttleSources = new Set(), brakeSources = new Set();
+  const inputSnapshot = { throttle: false, brake: false, steerHold: 0 };
 
   function gesture() {
     actions.onUserGesture?.();
@@ -174,7 +181,8 @@ export function createHUD(actions) {
     renderedFullscreen = active;
     if (fullscreenBtn) {
       fullscreenBtn.setAttribute('aria-pressed', String(active));
-      fullscreenBtn.title = active ? '退出全屏 [F]' : '切换全屏 [F]';
+      fullscreenBtn.dataset.title = active ? '退出全屏' : '切换全屏';
+      fullscreenBtn.title = fullscreenBtn.dataset.title + ' [' + keys.labelFor('fullscreen') + ']';
       if (fullscreenBtn.firstChild?.nodeType === Node.TEXT_NODE) {
         fullscreenBtn.firstChild.nodeValue = active ? '退出 ' : '全屏 ';
       }
@@ -247,12 +255,39 @@ export function createHUD(actions) {
     return drawerOpen;
   }
 
+  function pressSteer(id, dir) {
+    if (heldSteers.has(id)) return;
+    heldSteers.set(id, dir);
+    inputSnapshot.steerHold = dir;
+    actions.steer(dir);
+  }
+
+  function releaseSteer(id) {
+    if (!heldSteers.delete(id)) return;
+    // Map retains press order, including both aliases and multiple fingers on one side.
+    let dir = 0;
+    for (const held of heldSteers.values()) dir = held;
+    if (dir !== inputSnapshot.steerHold) actions.resetSteerHold();
+    inputSnapshot.steerHold = dir;
+  }
+
+  function clearSteering() {
+    heldSteers.clear();
+    inputSnapshot.steerHold = 0;
+    actions.resetSteerHold();
+    clearLeft();
+    clearRight();
+  }
+
   function clearInputs() {
     dragPointerId = null;
-    heldKeys.clear();
-    touchThrottle = false;
-    touchBrake = false;
-    for (let i = 0; i < clearHooks.length; i++) clearHooks[i]();
+    clearSteering();
+    throttleSources.clear();
+    brakeSources.clear();
+    inputSnapshot.throttle = inputSnapshot.brake = false;
+    clearBrake();
+    clearThrottle();
+    clearOverload();
   }
 
   function setTitleOpen(open, instant) {
@@ -269,14 +304,17 @@ export function createHUD(actions) {
     if (open === guideModal.open) return;
     if (open) {
       if (pauseModal.open) actions.setPauseMenuOpen(false);
+      clearInputs();
       guideModal.showModal();
       guideModal.scrollTop = 0;
     } else guideModal.close();
   }
 
   function setPauseMenuOpen(open) {
+    if (!open) setKeybindModalOpen(false);
     if (open === pauseModal.open) return;
     if (open) {
+      clearInputs();
       $('pauseTitle').textContent = titleOpen ? '系统设置' : '暂停 · 系统设置';
       $('resumeLabel').textContent = titleOpen ? '返回标题' : '继续游戏';
       pauseRestart.hidden = titleOpen;
@@ -285,6 +323,93 @@ export function createHUD(actions) {
       pauseModal.scrollTop = 0;
     } else pauseModal.close();
   }
+
+  // Format shortcuts only at startup and on edits, never in the driving loop.
+  function syncKeyHints() {
+    for (const cap of document.querySelectorAll('[data-keys]')) {
+      const names = cap.dataset.keys.split(' ');
+      const labels = names.map(keys.labelFor);
+      let hint = labels.join('/');
+      if (cap.hasAttribute('data-alts')) {
+        const alts = names.map(name => formatKeyCode(keys.secondaryFor(name)));
+        if (alts.every(Boolean)) hint += ' 或 ' + alts.join('/');
+        else hint = labels.map((label, i) => alts[i] ? label + '（或 ' + alts[i] + '）' : label).join('/');
+      }
+      cap.textContent = hint;
+      cap.hidden = !hint;
+      const button = cap.parentElement;
+      if (button.dataset.title) button.title = button.dataset.title + (hint ? ' [' + hint + ']' : '');
+    }
+    speedInput.title = '巡航车速 [' + keys.labelFor('throttle') + ' / ' + keys.labelFor('brake') + ']';
+    overloadHint = '[' + keys.labelFor('overload') + '] 超载';
+    crashHint = '碰撞 · 挑战结束 · 按 ' + keys.labelFor('restart') + ' 重开';
+  }
+
+  function showRecording(action = null, message = keybindHelp) {
+    recording = action;
+    keybindStatus.textContent = message;
+    keybindStatus.classList.toggle('recording', !!action);
+    for (const [name, button] of keybindButtons) {
+      const listening = name === action;
+      button.setAttribute('aria-pressed', String(listening));
+      button.lastElementChild.textContent = listening ? '按键中...' : keys.labelFor(name);
+    }
+  }
+
+  function bindingChanged(message) {
+    clearInputs();
+    showRecording(null, message);
+    syncKeyHints();
+    actions.onKeybindChange();
+  }
+
+  function setKeybind(action, code) {
+    const result = keys.setKeybind(action, code);
+    if (result.ok) {
+      const other = keybindButtons.get(result.swappedAction);
+      bindingChanged(other ? '已与「' + other.firstElementChild.textContent + '」互换键位'
+        : '「' + keybindButtons.get(action).firstElementChild.textContent + '」已绑定 ' + keys.labelFor(action));
+    } else if (keybindModal.open) keybindStatus.textContent = result.message;
+    return result;
+  }
+
+  function resetKeybinds() {
+    keys.resetKeybinds();
+    bindingChanged('已恢复默认按键');
+  }
+
+  function setKeybindModalOpen(open) {
+    if (open === keybindModal.open) return;
+    showRecording();
+    if (open) {
+      // Keep the parent dialog and its pause state intact; closing restores focus to settings.
+      if (!pauseModal.open) actions.setPauseMenuOpen(true);
+      clearInputs();
+      keybindModal.showModal();
+      keybindModal.scrollTop = 0;
+    } else keybindModal.close();
+  }
+
+  function cancelKeybind() {
+    if (recording) showRecording();
+    else setKeybindModalOpen(false);
+  }
+
+  for (const button of keybindModal.querySelectorAll('[data-keybind]')) {
+    const action = button.dataset.keybind;
+    keybindButtons.set(action, button);
+    on(button, 'click', () => {
+      if (recording === action) showRecording();
+      else showRecording(action, '正在录键：请为「' + button.firstElementChild.textContent + '」按下新按键（ESC 取消）');
+    });
+  }
+  on($('openKeybinds'), 'click', () => setKeybindModalOpen(true));
+  on($('closeKeybinds'), 'click', () => setKeybindModalOpen(false));
+  on($('finishKeybinds'), 'click', () => setKeybindModalOpen(false));
+  on($('resetKeybinds'), 'click', resetKeybinds);
+  on(keybindModal, 'cancel', e => { e.preventDefault(); cancelKeybind(); });
+  syncKeyHints();
+  showRecording();
 
   function toggleMenu() {
     gesture();
@@ -363,68 +488,59 @@ export function createHUD(actions) {
   // Prevent long-press browser context menu on touch controls
   on(touchControls, 'contextmenu', e => e.preventDefault());
 
-  // One activation per press; capture independently of held pedals.
-  function bindPress(el, activate) {
-    if (!el) return;
+  function pressControl(action, id) {
+    if (isCrashing || isChallengeGameOver || isSettlementOpen) return;
+    switch (action) {
+      case 'left': pressSteer(id, -1); break;
+      case 'right': pressSteer(id, 1); break;
+      case 'throttle': throttleSources.add(id); break;
+      case 'brake': brakeSources.add(id); break;
+      case 'overload': actions.triggerOverload(); break;
+    }
+  }
+
+  function releaseControl(id) {
+    throttleSources.delete(id);
+    brakeSources.delete(id);
+    releaseSteer(id);
+  }
+
+  // Capture each finger independently, even when a second finger presses the same button.
+  function bindTouch(el, action) {
     const pointers = new Set();
-    const release = id => {
-      if (id === undefined) pointers.clear();
-      else pointers.delete(id);
-      if (pointers.size === 0) el.classList.remove('active');
+    const release = e => {
+      if (!pointers.delete(e.pointerId)) return;
+      releaseControl(e.pointerId);
+      if (!pointers.size) el.classList.remove('active');
     };
     on(el, 'pointerdown', e => {
       e.preventDefault();
       e.stopPropagation();
+      if (titleOpen || guideModal.open || pauseModal.open || isCrashing || isChallengeGameOver) return;
       gesture();
       if (drawerOpen) setDrawerOpen(false);
-      if (isCrashing || isChallengeGameOver) return;
       try { el.setPointerCapture(e.pointerId); } catch {}
       pointers.add(e.pointerId);
       el.classList.add('active');
-      activate();
+      pressControl(action, e.pointerId);
     });
-    on(el, 'pointerup', e => release(e.pointerId));
-    on(el, 'pointercancel', e => release(e.pointerId));
-    on(el, 'lostpointercapture', e => release(e.pointerId));
-    clearHooks.push(() => release());
-  }
-
-  // Independent multi-touch pedal buttons (simultaneous hold + steer, zero stuck keys)
-  function bindPedal(el, setActive) {
-    if (!el) return;
-    const pointers = new Set();
-    const release = id => {
-      if (id === undefined) pointers.clear();
-      else pointers.delete(id);
-      const active = pointers.size > 0;
-      el.classList.toggle('active', active);
-      setActive(active);
+    on(el, 'pointerup', release);
+    on(el, 'pointercancel', release);
+    on(el, 'lostpointercapture', release);
+    return () => {
+      pointers.clear();
+      el.classList.remove('active');
     };
-    on(el, 'pointerdown', e => {
-      e.preventDefault();
-      e.stopPropagation();
-      gesture();
-      if (drawerOpen) setDrawerOpen(false);
-      if (isCrashing || isChallengeGameOver) return;
-      try { el.setPointerCapture(e.pointerId); } catch {}
-      pointers.add(e.pointerId);
-      el.classList.add('active');
-      setActive(true);
-    });
-    on(el, 'pointerup', e => release(e.pointerId));
-    on(el, 'pointercancel', e => release(e.pointerId));
-    on(el, 'lostpointercapture', e => release(e.pointerId));
-    clearHooks.push(() => release());
   }
 
-  bindPress(touchLeftBtn, () => actions.steer(-1));
-  bindPress(touchRightBtn, () => actions.steer(1));
-  bindPress(touchOverload, actions.triggerOverload);
+  const clearLeft = bindTouch(touchLeftBtn, 'left');
+  const clearRight = bindTouch(touchRightBtn, 'right');
+  const clearBrake = bindTouch(touchBrakeBtn, 'brake');
+  const clearThrottle = bindTouch(touchThrottleBtn, 'throttle');
+  const clearOverload = bindTouch(touchOverload, 'overload');
   on(touchOverload, 'click', e => {
     if (e.detail === 0) actions.triggerOverload(); // Keyboard / assistive activation, not the pointer click.
   });
-  bindPedal(touchBrakeBtn, active => { touchBrake = active; });
-  bindPedal(touchThrottleBtn, active => { touchThrottle = active; });
 
   // Canvas pointer drag for camera yaw/pitch micro-adjustment
   let dragPointerId = null;
@@ -452,10 +568,22 @@ export function createHUD(actions) {
   on(canvas, 'pointercancel', endCanvasDrag);
   on(canvas, 'lostpointercapture', endCanvasDrag);
 
-  // Keyboard bindings
   on(window, 'keydown', e => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === 'Escape' || e.code === 'Escape') {
+    const escape = e.key === 'Escape' || e.code === 'Escape';
+    const modified = e.ctrlKey || e.metaKey || e.altKey;
+    // Capture before modifier checks or native dialog shortcuts, including Space and Enter.
+    if (keybindModal.open) {
+      if (recording || escape) {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (escape) cancelKeybind();
+        else if (modified) keybindStatus.textContent = '系统键和组合键不可绑定，请按单个按键';
+        else setKeybind(recording, e.code);
+      }
+      return;
+    }
+    if (modified) return;
+    if (escape) {
       e.preventDefault();
       if (e.repeat) return;
       if (guideModal.open) setGuideOpen(false);
@@ -463,70 +591,47 @@ export function createHUD(actions) {
       return;
     }
     if (guideModal.open) return;
-    if (e.code === 'Space' && (titleOpen || pauseModal.open)) {
-      if (!document.activeElement?.matches('button')) e.preventDefault();
-      return;
-    }
-    if (titleOpen) {
-      // Enter activates a focused control natively, including the 2D link.
+    const action = keys.actionFor(e.code);
+    const weather = /^Digit[1-6]$/.test(e.code);
+    if (titleOpen || pauseModal.open) {
+      // Keep native keyboard activation for buttons and the 2D link.
+      if (e.code === 'Space' && document.activeElement?.matches('button')) return;
       if (!pauseModal.open && e.key === 'Enter' && !e.repeat && !document.activeElement?.matches('button, a')) {
         e.preventDefault();
         actions.startGame(e.isTrusted);
-      } else if (/^(Key[WASDVLMRNBF]|Digit[1-6]|Arrow\w+)$/.test(e.code)) e.preventDefault();
+      } else if (action || weather || e.code === 'Space') e.preventDefault();
       return;
     }
-    if (pauseModal.open) {
-      if (/^(Key[WASD]|Arrow\w+)$/.test(e.code)) e.preventDefault();
-      return;
-    }
-    if (isChallengeGameOver || isSettlementOpen) {
-      if (/^(Key[WASD]|Arrow\w+|Space)$/.test(e.code)) {
-        e.preventDefault();
-        return;
-      }
-      if (e.repeat) return;
-      if (e.code === 'KeyR') {
-        gesture();
-        actions.resetRun();
-      }
-      return;
-    }
-    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
-    if (e.repeat) return;
+    if (action || weather || e.code === 'Space') e.preventDefault();
+    if (e.repeat || (!action && !weather)) return;
+    if ((isChallengeGameOver || isSettlementOpen) && action !== 'restart') return;
     gesture();
-    if (!isCrashing && (e.code === 'KeyW' || e.code === 'KeyS' || e.code === 'ArrowUp' || e.code === 'ArrowDown')) {
-      heldKeys.add(e.code);
+    if (weather) {
+      actions.setWeather(weatherKeys[Number(e.code.at(-1)) - 1]);
+      return;
     }
-    if (e.code === 'KeyA' || e.code === 'ArrowLeft') actions.steer(-1);
-    else if (e.code === 'KeyD' || e.code === 'ArrowRight') actions.steer(1);
-    else if (/^Digit[1-6]$/.test(e.code)) actions.setWeather(weatherKeys[Number(e.code.slice(-1)) - 1]);
-    else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') actions.triggerOverload();
-    else if (e.code === 'KeyV') actions.cycleCamera();
-    else if (e.code === 'KeyL') actions.triggerLightning();
-    else if (e.code === 'KeyF' && !e.shiftKey) toggleFullscreen();
-    else if (e.code === 'KeyM') actions.toggleMode();
-    else if (e.code === 'KeyR') actions.resetRun();
-    else if (e.code === 'KeyN') actions.toggleMute();
-    else if (e.code === 'KeyB') actions.toggleRadio();
-    else if (e.code === 'Space') actions.togglePause();
+    switch (action) {
+      case 'camera': actions.cycleCamera(); break;
+      case 'lightning': actions.triggerLightning(); break;
+      case 'fullscreen': toggleFullscreen(); break;
+      case 'mode': actions.toggleMode(); break;
+      case 'restart': actions.resetRun(); break;
+      case 'mute': actions.toggleMute(); break;
+      case 'radio': actions.toggleRadio(); break;
+      case 'pause': actions.togglePause(); break;
+      default: pressControl(action, e.code);
+    }
   });
-  on(window, 'keyup', e => heldKeys.delete(e.code));
+  on(window, 'keyup', e => releaseControl(e.code));
   on(window, 'blur', () => {
     clearInputs();
     actions.onBlur?.();
   });
-  on(document, 'visibilitychange', () => {
-    if (document.hidden) clearInputs();
-  });
+  on(document, 'visibilitychange', clearInputs);
 
   function getInputs() {
-    if (isCrashing || isChallengeGameOver) {
-      inputSnapshot.throttle = false;
-      inputSnapshot.brake = false;
-      return inputSnapshot;
-    }
-    inputSnapshot.throttle = touchThrottle || heldKeys.has('KeyW') || heldKeys.has('ArrowUp');
-    inputSnapshot.brake = touchBrake || heldKeys.has('KeyS') || heldKeys.has('ArrowDown');
+    inputSnapshot.throttle = throttleSources.size > 0;
+    inputSnapshot.brake = brakeSources.size > 0;
     return inputSnapshot;
   }
 
@@ -608,7 +713,7 @@ export function createHUD(actions) {
       instruments.style.setProperty('--fuse', fuse);
       odHint.textContent = 'OL ' + seconds;
     } else {
-      odHint.textContent = ready ? (isTouchDevice() || window.innerWidth <= 900 ? '超载就绪' : '[SHIFT] 超载') : 'OD';
+      odHint.textContent = ready ? (compactHUD.matches ? '超载就绪' : overloadHint) : 'OD';
     }
     instruments.classList.toggle('cap-armed', vm.isAtCurrentCap);
     raceStats.hidden = !isChallenge;
@@ -649,7 +754,7 @@ export function createHUD(actions) {
       if (showEvent) {
         eventBar.textContent = isCrashing
           ? (isChallengeGameOver
-            ? '碰撞 · 挑战结束 · 按 R 重开'
+            ? crashHint
             : `碰撞 · ${vm.crashRemaining.toFixed(1)} s 后恢复`)
           : vm.eventText;
       }
@@ -721,6 +826,12 @@ export function createHUD(actions) {
     sync,
     getInputs,
     clearInputs,
+    clearSteering,
+    getKeybinds: keys.getKeybinds,
+    setKeybind,
+    resetKeybinds,
+    setKeybindModalOpen,
+    isKeybindModalOpen: () => keybindModal.open,
     setTitleOpen,
     setGuideOpen,
     isGuideOpen: () => guideModal.open,

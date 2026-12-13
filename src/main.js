@@ -66,6 +66,7 @@ function boot() {
   let rotateBlocked = false;
   let preset = 0, speed = TITLE_SPEED, paused = false, tabHidden = false, time = 0, yaw = 0, pitch = 0, fps = 0;
   let distanceS = 0, lane = 1, targetLane = 1, laneVelocity = 0, lean = 0, steer = 0, braking = false, throttling = false, shotSide = 1;
+  let steerHoldDir = 0, steerHoldTime = 0, lastLaneSound = -Infinity;
   let previousS = distanceS, previousLane = lane, previousLean = lean, previousSteer = steer;
   let jointTime = -Infinity;
   let gameMode = 'casual', crashing = false, crashElapsed = 0, invulnerability = 0, culprit = 0;
@@ -297,7 +298,7 @@ function boot() {
   function runDistanceS() { return titleOpen ? 0 : distanceS - runOriginS; }
 
   function prepareRun(startS, initialSpeed) {
-    jointTime = -Infinity;
+    jointTime = lastLaneSound = -Infinity;
     previousBestScore = bestScore;
     challengeGameOver = false; settlementDelay = 0; settlementOpen = false;
     hud.clearInputs(); braking = throttling = crashing = false; explosion.reset();
@@ -385,13 +386,19 @@ function boot() {
     syncAudioFrame(); sound.update(0, audioFrame);
     dirty = true; draw();
   }
-  function setLane(index, instant = true) {
+  function resetSteerHold() {
+    steerHoldDir = steerHoldTime = 0;
+  }
+  function setLane(index, instant = true, fromHold = false) {
     if (!Number.isFinite(index)) throw new RangeError('Invalid lane');
     if (crashing || challengeGameOver) return;
     const nextLane = clamp(Math.round(index), 0, LANE_COUNT - 1);
     if (!instant && nextLane !== targetLane) {
-      captureDodge();
-      sound.playLaneChange(Math.sign(nextLane - targetLane));
+      captureDodge(fromHold);
+      if (!fromHold || time - lastLaneSound >= .19) {
+        sound.playLaneChange(Math.sign(nextLane - targetLane));
+        lastLaneSound = time;
+      }
     }
     targetLane = nextLane; dirty = true;
     if (instant) {
@@ -491,6 +498,7 @@ function boot() {
   }
   function pause(value) {
     jointTime = -Infinity;
+    if (value) hud.clearSteering();
     paused = !!value; accumulator = 0; last = performance.now(); resetInterpolation();
     syncSuspension();
     if (!paused && hud.isPauseMenuOpen()) hud.setPauseMenuOpen(false);
@@ -498,15 +506,14 @@ function boot() {
   }
 
   function setPauseMenuOpen(open) {
+    if (open) hud.setGuideOpen(false);
     if (titleOpen) {
       // Settings are a live preview, not a simulation pause.
-      if (open) hud.setGuideOpen(false);
       hud.setPauseMenuOpen(open);
       return;
     }
     if (open) {
       hud.setDrawerOpen(false);
-      hud.clearInputs();
       braking = throttling = false;
     }
     pause(open);
@@ -530,7 +537,9 @@ function boot() {
     toggleMode,
     resetRun,
     setSpeed,
-    steer(dir) { setLane(targetLane + dir, false); },
+    resetSteerHold,
+    steer(dir) { resetSteerHold(); setLane(targetLane + dir, false); },
+    onKeybindChange: syncHud,
     togglePause() { pause(!paused); },
     dragCamera(dx, dy) {
       const limit = shots[preset].firstPerson ? .38 : .62;
@@ -597,6 +606,18 @@ function boot() {
   function drive() {
     if (crashing || challengeGameOver) return;
     const inputs = hud.getInputs();
+    const dir = inputs.steerHold;
+    if (dir !== steerHoldDir) {
+      steerHoldDir = dir;
+      steerHoldTime = 0;
+    } else if (dir) {
+      // A tap already moved the target. Lead the spring again before it levels out.
+      steerHoldTime += stepSize;
+      const next = targetLane + dir;
+      if (steerHoldTime >= .16 && next >= 0 && next < LANE_COUNT && Math.abs(targetLane - lane) <= .56) {
+        setLane(next, false, true);
+      }
+    }
     throttling = inputs.throttle;
     braking = inputs.brake;
     const wasArmed = isAtCurrentCap(), wasOD = speed > BASE_MAX_SPEED;
@@ -618,6 +639,7 @@ function boot() {
     // Critically damped lateral spring, in lanes per second. Road bank is already in the frame.
     const omega = 9;
     laneVelocity += stepSize * (omega * omega * (targetLane - lane) - 2 * omega * laneVelocity);
+    laneVelocity = clamp(laneVelocity, -4.3, 4.3);
     lane = clamp(lane + stepSize * laneVelocity, 0, LANE_COUNT - 1);
     if (Math.abs(lane - targetLane) + Math.abs(laneVelocity) < 1e-5) { lane = targetLane; laneVelocity = 0; }
     const desired = clamp(-laneVelocity * .115, -maxLean, maxLean);
@@ -627,7 +649,7 @@ function boot() {
   }
 
   // Bind to the actual lane and the car's lifetime, not its reusable pool slot.
-  function captureDodge() {
+  function captureDodge(fromHold) {
     const cars = traffic.slots;
     let nearest = null, gap = Infinity, closing = 0;
     for (let i = 0; i < cars.length; i++) {
@@ -640,10 +662,25 @@ function boot() {
       }
     }
     const p = pendingDodge;
-    p.serial = 0;
-    if (!nearest || (gap / closing > 1.20 && gap > 34)) return;
-    p.serial = nearest.serial; p.gap = gap; p.ttc = gap / closing;
-    p.wasAtCap = isAtCurrentCap(); p.speedAtStart = speed; p.expiresAt = time + 1.35;
+    const newTtc = gap / closing;
+    // An automatic lead into open road must not erase an unsettled pass or downgrade its grade.
+    if (!nearest || (newTtc > 1.20 && gap > 34)) {
+      if (!fromHold) p.serial = 0;
+      return;
+    }
+    const capNow = isAtCurrentCap();
+    if (fromHold && p.serial && time <= p.expiresAt + 1e-9) {
+      if (nearest.serial === p.serial) return;
+      const oldTight = p.ttc <= .38 || p.gap <= 9.5;
+      const oldExtreme = p.wasAtCap && oldTight;
+      const newTight = newTtc <= .38 || gap <= 9.5;
+      const newExtreme = capNow && newTight;
+      if (oldExtreme && !newExtreme) return;
+      if (oldTight && !newTight) return;
+      if (!(newExtreme && !oldExtreme) && !(newTtc < p.ttc || gap < p.gap)) return;
+    }
+    p.serial = nearest.serial; p.gap = gap; p.ttc = newTtc;
+    p.wasAtCap = capNow; p.speedAtStart = speed; p.expiresAt = time + 1.35;
   }
 
   function settleDodge() {
@@ -887,6 +924,7 @@ function boot() {
     return {
       weatherKey: s.weatherKey, weatherLabel: s.label, transitioning: s.transitioning, transitionProgress: s.transitionProgress,
       titleOpen, titleTransition, guideOpen: hud.isGuideOpen(), runDistanceS: runDistanceS(),
+      keybindModalOpen: hud.isKeybindModalOpen(), steerHold: hud.getInputs().steerHold,
       paused, rotateBlocked, pauseMenuOpen: hud.isPauseMenuOpen(), fullscreen: isFullscreen(), firstPerson: preset === 3,
       painterlyEnabled: painterly, cameraPreset: preset, speedKmh: speed, fps, drawCalls: renderer.info.render.calls,
       distanceS, lane, targetLane, sectionTheme: track.zone, activeViaductChunks: activeChunks, recenterCount, seamMaxError,
@@ -933,6 +971,8 @@ function boot() {
   }
   if (debug) window.__HIGHWAY_DEBUG__ = Object.freeze({
     startGame(instant = false) { startGame(instant); }, setTitleOpen, setGuideOpen: hud.setGuideOpen,
+    getKeybinds: hud.getKeybinds, setKeybind: hud.setKeybind, resetKeybinds: hud.resetKeybinds,
+    setKeybindModalOpen: hud.setKeybindModalOpen,
     setWeather,
     setTransitionSnapshot(from, to, progress) { machine.setTransitionSnapshot(from, to, progress); dirty = true; },
     setPainterly, setCameraPreset: setCamera, setOverdriveStacks, triggerOverload, triggerLightning: trigger, pause, teleport, setLane,

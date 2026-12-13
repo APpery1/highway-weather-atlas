@@ -169,8 +169,9 @@ kbd {
 .title-hints {
   flex: none; transform: skewX(-5deg) rotate(-1deg); padding: 7px 15px; margin-top: 7px;
   background: var(--paper); border: var(--rule); box-shadow: 3px 3px var(--ink);
-  font-size: 13px; white-space: nowrap; word-spacing: 3px;
+  max-width: 100%; font-size: 13px; word-spacing: 3px; text-align: center; text-wrap: balance;
 }
+.title-hints span { display: inline-block; white-space: nowrap }
 .title-hints b { font: 900 1em var(--display) }
 #startScreen.leaving {
   pointer-events: none; opacity: 0;
@@ -248,7 +249,7 @@ kbd {
 
 #odHint, #overdrive { white-space: nowrap }
 .charged .od-meter { font-size: 12px; padding-inline: 5px; gap: 2px }
-.charged #odHint { color: #971917 }
+.charged #odHint { color: #971917; font-family: Arial, 'Microsoft YaHei', sans-serif }
 .four-digit .speed output { font-size: 40px }
 .burning .speed output { color: #dc200c; text-shadow: 1px 2px #ffbc18, 0 0 9px #ff430988; animation: none }
 .burning .gear-badge { color: white; text-shadow: 1px 1px var(--ink); animation: none }
@@ -300,10 +301,10 @@ kbd {
 .track, .settle-track { background: white; height: 11px; margin: 6px 0 13px; overflow: hidden; border: 2.5px solid var(--ink); border-radius: 3px }
 .track i, .settle-track i { display: block; height: 100%; background: var(--energy), var(--orange); transform-origin: left }
 .tools + .tools { margin-top: 9px }
-.tools button { flex: 1; font-size: 12px }
+.tools button { flex: 1 1 auto; font-size: 12px }
 .tools [aria-pressed=true]:not(#mode) { background-color: var(--yellow) }
-.tools kbd { padding: 2px 4px; font-size: 10px }
-#mode { flex: 2; padding-inline: 5px }
+.tools kbd { padding: 2px 3px; font-size: 10px }
+#mode { flex: 2 1 auto; padding-inline: 5px }
 #mode span { flex: 1; padding: 3px 1px; border-radius: 2px }
 #mode[aria-pressed=false] span:first-child { background: var(--jade) }
 #mode[aria-pressed=true] span:nth-child(2) { background: var(--red); color: white; text-shadow: 1px 1px var(--ink) }
@@ -320,7 +321,7 @@ footer {
 }
 .caption b, .shot b { font: italic 900 15px var(--display) }
 .shot { padding: 0 max(20px,var(--safe-right)) 0 32px; background: linear-gradient(118deg, transparent 15px, var(--ink) 15px 18px, var(--yellow) 18px) }
-.controls { gap: clamp(6px,1.2vw,20px); font-size: 12px }
+.controls { gap: clamp(6px,1vw,20px); font-size: 12px }
 #impactFlash { position: fixed; inset: 0; pointer-events: none; z-index: 5; background: radial-gradient(ellipse,#fff7df,#ffd395 75%); opacity: 0 }
 .race-alerts {
   position: fixed; top: max(5%,var(--safe-top)); left: 50%; transform: translateX(-50%); z-index: 15;
@@ -408,7 +409,7 @@ footer {
   background-color: var(--orange); padding: 10px 16px; font-size: 16px; gap: 10px; --lift: 4px;
 }
 .atlas-resume::before { content: ''; border: 6px solid transparent; border-left: 9px solid; border-right: none }
-#closeGuide::before, .title-active #resume::before { border-left: none; border-right: 9px solid }
+#closeGuide::before, #closeKeybinds::before, .title-active #resume::before { border-left: none; border-right: 9px solid }
 .atlas-panel fieldset, .atlas-actions, .guide-grid, .settle-actions {
   display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px;
   border: 0; min-width: 0; margin: 15px 0 0; padding: 0;
@@ -427,10 +428,38 @@ footer {
   background: radial-gradient(circle at 5px, var(--ink) 4px,transparent 4.4px), white;
 }
 .atlas-switches button[aria-pressed=true]::after { background: radial-gradient(circle at 15px, var(--ink) 4px,transparent 4.4px), var(--jade) }
-.atlas-actions { grid-template-columns: 2fr 3fr; border-top: 2px dashed var(--ink); padding-top: 16px; margin-top: 20px }
+.atlas-actions { border-top: 2px dashed var(--ink); padding-top: 16px; margin-top: 20px }
 .atlas-actions :is(a,button) { min-height: 45px; font-size: 16px }
 .atlas-actions a { background-color: var(--jade) }
-#pauseRestart[hidden] + a { grid-column: 1/-1 }
+#pauseModal .atlas-actions { grid-template-columns: 1.5fr 1fr 1fr }
+#pauseModal .atlas-actions:has(#pauseRestart[hidden]) { grid-template-columns: 1.4fr 1fr }
+#openKeybinds { background: var(--energy), var(--yellow) }
+#openKeybinds svg { width: 27px; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round }
+#openKeybinds small { font-size: 11px; padding: 3px 5px; background: var(--ink); color: var(--yellow); rotate: -3deg }
+
+/* Keep native dialog focus restoration without stacking two sheets of ink. */
+#pauseModal:has(+ #keybindModal[open]) { opacity: 0; animation: none }
+#pauseModal:has(+ #keybindModal[open])::backdrop { background: transparent }
+#keybindModal { width: 644px; --stripe: repeating-linear-gradient(-45deg,var(--ink) 0 9px,var(--jade) 9px 18px) }
+#keybindStatus {
+  margin: 15px 0; padding: 8px; border: 2px solid; border-radius: 4px;
+  background: var(--cream); text-align: center; font-size: 13px; line-height: 1.4; text-wrap: balance;
+}
+#keybindStatus.recording { background: var(--yellow); box-shadow: 2px 2px var(--ink) }
+.keybind-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px }
+.keybind-grid section { --accent: var(--jade); display: grid; gap: 9px }
+.keybind-grid section + section { --accent: var(--yellow) }
+.keybind-grid h3 {
+  padding: 4px 12px; font: italic 900 15px/1.25 var(--display); color: var(--accent);
+  background: linear-gradient(110deg,var(--ink) 81%,transparent 81% 83%,var(--ink) 83% 86%,transparent 86% 88%,var(--ink) 88% 91%,transparent 91%);
+}
+[data-keybind] { justify-content: space-between; min-height: 44px; padding: 4px 10px; background-color: white; white-space: nowrap }
+[data-keybind] kbd { min-width: 80px; padding: 5px; font-size: 14px; background: var(--cream); box-shadow: 2px 2px var(--ink) }
+[data-keybind]:is(:hover,:focus-visible) kbd { background: var(--accent) }
+[data-keybind][aria-pressed=true] kbd { color: var(--yellow); background: var(--ink); animation: listening .55s ease-in-out infinite alternate }
+@keyframes listening { to { transform: scale(1.07) rotate(-2deg); color: white } }
+#finishKeybinds { background-color: var(--jade) }
+
 #guideModal { width: 776px; padding-block: 26px 18px; --stripe: repeating-linear-gradient(-45deg,var(--ink) 0 9px,var(--yellow) 9px 18px) }
 .guide-grid { gap: 11px; margin-top: 14px }
 .guide-grid section {
@@ -513,6 +542,10 @@ footer {
 @keyframes rotate-phone { 0%,16%,100% { rotate: 0deg } 48%,75% { rotate: 90deg } }
 
 /* Keep the controls in the corners, clear of the steering line. */
+@media (max-width: 1230px) {
+  .controls { gap: 7px }
+  .controls kbd { padding-inline: 3px }
+}
 @media (max-width: 1110px) {
   .controls span:nth-child(5), .controls span:nth-child(6), .controls span:last-child { display: none }
 }
@@ -640,6 +673,15 @@ footer {
   .settle-badge { top: -32px; right: -9px; width: 107px; font-size: 11px }
   .settle-badge b { font-size: 15px }
 }
+@media (max-width: 559px) {
+  #pauseModal .atlas-actions { grid-template-columns: 1fr 1fr }
+  #openKeybinds, #pauseRestart[hidden] + a { grid-column: 1/-1 }
+  #keybindStatus { font-size: 12px; padding: 6px }
+  .keybind-grid { gap: 9px }
+  .keybind-grid h3 { font-size: 13px; padding-left: 7px }
+  [data-keybind] { font-size: 12px; padding-inline: 5px; gap: 2px }
+  [data-keybind] kbd { min-width: 60px; font-size: 12px; padding-inline: 2px }
+}
 @media (max-width: 520px) {
   .settlement-card { padding: 24px 14px 15px }
   .settle-hero { padding: 11px; flex-wrap: wrap }
@@ -656,6 +698,7 @@ footer {
   .title-hints { word-spacing: 0; padding-inline: 4px }
   .atlas-resume::before { display: none }
   .atlas-heading h2 { font-size: 16px }
+  [data-keybind] { flex-direction: column; font-size: 11px }
   .atlas-panel fieldset button { font-size: 12px }
   .atlas-actions :is(button,a) { font-size: 14px }
 }
@@ -715,6 +758,11 @@ footer {
   .atlas-panel fieldset button { min-height: 30px; padding: 4px 2px; font-size: 12px }
   .atlas-actions { padding-top: 8px }
   .atlas-actions :is(button,a) { min-height: 32px; padding: 4px; font-size: 13px }
+  #keybindStatus { font-size: 12px; padding: 2px 4px; margin: 6px 0 }
+  .keybind-grid section { gap: 4px }
+  .keybind-grid h3 { font-size: 12px; padding-block: 1px }
+  [data-keybind] { --lift: 2px; min-height: 25px; padding-block: 1px; border-width: 2px; font-size: 12px }
+  [data-keybind] kbd { padding-block: 2px; font-size: 11px; box-shadow: 1px 1px var(--ink) }
   .guide-grid { gap: 9px; margin-top: 10px }
   .guide-grid section { padding: 6px 9px; box-shadow: 2px 2px var(--ink) }
   .guide-grid h3 { font-size: 14px }
@@ -722,6 +770,8 @@ footer {
   .guide-grid p { margin-top: 4px; font-size: 12px; line-height: 1.45 }
 }
 @media (max-height: 520px) and (min-width: 560px) {
+  #keybindModal .atlas-heading > div { display: flex; flex-direction: row-reverse; align-items: center; gap: 12px }
+  #keybindModal .atlas-heading small { display: inline-flex; font-size: 9px }
   .atlas-panel .atlas-weather { grid-template-columns: repeat(6,1fr) }
   .atlas-panel .atlas-cameras { grid-template-columns: repeat(4,1fr) }
   .atlas-modes button, .atlas-switches button { flex-direction: row; gap: 6px }
