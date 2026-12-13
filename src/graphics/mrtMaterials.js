@@ -20,7 +20,7 @@ export function frameUniforms() {
   const u = {};
   for (const name of ['Day','Moon','Flash','Time','Wet','Snow','Fog','Rooms','Lamps',
     'Sunset','Wind','Rain','FallSpeed','Flakes','Typhoon','Haze','Clouds','CloudBright','SpeedNorm',
-    'Overdrive','OverdrivePulse']) {
+    'Overdrive','OverdrivePulse','Overload','OverloadPulse','OverloadExtreme','OverloadBrake','OverloadThrust','OverloadThrustPulse']) {
     u['u'+name] = uniform(0);
   }
   for (const name of ['Top','Mid','Rim','Mist']) u['u'+name] = uniform(new T.Color());
@@ -36,12 +36,16 @@ export function frameUniforms() {
 const fields = { Day:'day', Moon:'moon', Wet:'wet', Snow:'snowCover', Fog:'fog', Rooms:'rooms',
   Lamps:'lamps', Sunset:'sunsetAmount', Wind:'wind', Rain:'rain', FallSpeed:'fallSpeed',
   Flakes:'flakes', Typhoon:'typhoon', Haze:'hazeBands', Clouds:'clouds', CloudBright:'cloudBright' };
+const weatherKeys = Object.keys(fields).map(name => ['u'+name, fields[name]]);
 export function syncWeather(u, s, time, speed, overdrivePulse = 0) {
-  for (const name in fields) u['u'+name].value = s[fields[name]];
-  for (const name of ['Top','Mid','Rim','Mist']) {
-    const k = name.toLowerCase();
-    u['u'+name].value.setRGB(s[k+'R'], s[k+'G'], s[k+'B']);
+  for (let i = 0; i < weatherKeys.length; i++) {
+    const key = weatherKeys[i];
+    u[key[0]].value = s[key[1]];
   }
+  u.uTop.value.setRGB(s.topR,s.topG,s.topB);
+  u.uMid.value.setRGB(s.midR,s.midG,s.midB);
+  u.uRim.value.setRGB(s.rimR,s.rimG,s.rimB);
+  u.uMist.value.setRGB(s.mistR,s.mistG,s.mistB);
   u.uTime.value = time;
   u.uSpeedNorm.value = T.MathUtils.clamp(speed/220,0,1);
   u.uOverdrive.value = T.MathUtils.clamp((speed-220)/130,0,1);
@@ -151,7 +155,7 @@ export function createCelMRTMaterial(u, { color='#237c68', id=.2, protect=true, 
   neon=false, side=T.FrontSide }={}) {
   return raw(meshVertex, surface + `
 uniform vec3 uBase,uEmission,uSpecColor,uRimColor;
-uniform float uOverdrive,uOverdrivePulse,uNeon;
+uniform float uOverdrive,uOverdrivePulse,uNeon,uOverload,uOverloadExtreme;
 uniform float uPart,uProtect,uSpeedProtect,uGlow,uLamp,uLamps,uFinish,uLocalFinish,uSpec,uRimStrength,uPulse,uTime;
 void main(){
   vec3 n=normalize(vNormal)*(gl_FrontFacing?1.:-1.);
@@ -175,20 +179,28 @@ void main(){
   if(uSpec>.001){
     vec3 halfDir=normalize(eye+uLight);
     float glint=smoothstep(.85,.91,dot(n,halfDir))*smoothstep(-.02,.08,light);
-    float broad=pow(max(dot(n,halfDir),0.),24.)*.28*smoothstep(-.1,.2,light);
+    float broad=pow(max(dot(n,halfDir),1e-6),24.)*.28*smoothstep(-.1,.2,light);
     c+=uSpecColor*(glint*.55+broad)*uSpec*keyLight();
   }
-  c+=uRimColor*pow(1.-clamp(dot(eye,n),0.,1.),3.)*uRimStrength;
+  float edge=1.-clamp(dot(eye,n),0.,1.);
+  c+=uRimColor*edge*edge*edge*uRimStrength;
   vec3 emission=uEmission;
   if(uNeon>.5 && uOverdrive>0.){
     float flow=.5+.5*sin(vLocal.y*14.+vLocal.z*9.-uTime*17.);
     emission=mix(emission,mix(vec3(.46,.07,1.4),vec3(.02,1.2,1.7),flow),smoothstep(0.,.38,uOverdrive));
   }
+  if(uSpeedProtect>.5 && uOverload>.001){
+    if(uNeon>.5){
+      float flare=.5+.5*sin(vLocal.y*22.+vLocal.z*16.-uTime*21.);
+      emission=mix(emission,vec3(1.42,.045+.23*flare,.008),uOverload);
+      c=mix(c,vec3(.45,.018,.003),uOverload);
+    }
+    c+=vec3(1.15,.125,.012)*uOverload*edge*edge*(.62+.38*uOverloadExtreme);
+  }
   c+=emission*uGlow*mix(1.,uLamps,uLamp)*(1.-uPulse+uPulse*sin(uTime*2.));
   if(uSpeedProtect>.5 && uOverdrivePulse>.001){
-    float edge=1.-clamp(dot(eye,n),0.,1.);
     c+=mix(vec3(.09,.68,.95),vec3(1.3,.79,.16),smoothstep(.2,.9,n.y))
-       *(.10+.96*edge*edge)*uOverdrivePulse;
+       *(.10+.96*edge*edge)*uOverdrivePulse*(1.-uOverload);
   }
   pc_fragColor=vec4(atmosphere(c,0.),1.);
   gAux=vec4(uPart,0.,uProtect,uSpeedProtect);
@@ -407,9 +419,9 @@ void main(){
 export const fxDepth = `
 uniform sampler2D tSceneDepth;
 uniform vec2 uResolution,uClip;
-float eyeZ(float z){return uClip.x*uClip.y/(uClip.y-z*(uClip.y-uClip.x));}
+float eyeZ(float z){return uClip.x*uClip.y/max(1e-6,uClip.y-z*(uClip.y-uClip.x));}
 float softVisibility(float span){
-  float gap=eyeZ(textureLod(tSceneDepth,gl_FragCoord.xy/uResolution,0.0).r)-eyeZ(gl_FragCoord.z);
+  float gap=eyeZ(textureLod(tSceneDepth,gl_FragCoord.xy/max(uResolution,vec2(1.)),0.0).r)-eyeZ(gl_FragCoord.z);
   if(gap<=0.) discard;
   return smoothstep(0.,span,gap);
 }`;
@@ -595,18 +607,18 @@ void main(){
 }`, precision+fxDepth+`
 in vec2 vUv;in vec3 vWorld,vNormal;
 uniform vec3 cameraPosition;
-uniform float uTime,uTurbo,uIntensity,uPhase,uOverdrive,uOverdrivePulse;
+uniform float uTime,uTurbo,uIntensity,uPhase,uOverdrive,uOverdrivePulse,uOverload;
 out vec4 result;
 void main(){
   if(uIntensity<=.01) discard;
   float t=vUv.y;
   vec3 n=normalize(vNormal);
   vec3 eye=normalize(cameraPosition-vWorld);
-  float body=pow(clamp(abs(dot(n,eye)),0.,1.),.65);
+  float body=pow(max(abs(dot(n,eye)),1e-6),.65);
   float pulse=.84+.16*sin(uTime*(26.+18.*uTurbo)-t*14.+uPhase);
   float streak=.72+.28*sin(vUv.x*18.84956+sin(t*11.-uTime*29.+uPhase)*1.8);
-  float tongue=smoothstep(0.,.06,t)*pow(clamp(1.-t,0.,1.),1.25-.35*uTurbo);
-  float coreMask=(1.-smoothstep(.04,.65,t))*pow(body,1.3);
+  float tongue=smoothstep(0.,.06,t)*pow(max(1.-t,1e-6),1.25-.35*uTurbo);
+  float coreMask=(1.-smoothstep(.04,.65,t))*pow(max(body,1e-6),1.3);
   vec3 outerCol=mix(vec3(.04,1.35,1.15),vec3(.12,2.45,2.15),uTurbo);
   vec3 coreCol=vec3(2.3,3.7,4.5);
   float stage=smoothstep(0.,.38,uOverdrive);
@@ -621,9 +633,72 @@ void main(){
   tongue*=1.+stage*(t+.36*ring);
   vec3 col=mix(outerCol,coreCol,coreMask)*pulse*streak*(.78+1.15*uIntensity);
   col+=vec3(2.7,1.75,.48)*uOverdrivePulse;
-  float alpha=clamp(body*tongue*(.48+.48*uIntensity)*streak,0.,1.)*softVisibility(.08);
+  float alpha=clamp(body*tongue*(.48+.48*uIntensity)*streak,0.,1.)*(1.-.88*uOverload)*softVisibility(.08);
   if(alpha<=.001) discard;
   result=vec4(clamp(col,0.,9.),alpha);
 }`, { ...u, uTurbo:uniform(0), uIntensity:uniform(.4), uPhase:uniform(phase) },
   { transparent:true, depthWrite:false, depthTest:false, blending:T.AdditiveBlending, side:T.DoubleSide });
+}
+
+// Single-target additive fire, composited only after the MRT stylization pass.
+// Geometry-specific kernels return a linear radiance and a coverage, never an aux value.
+const burnFrame = `
+uniform float uTime,uOverload,uOverloadPulse,uOverloadExtreme,uOverloadBrake,uOverloadThrust,uOverloadThrustPulse;
+`;
+const burnVertex = `
+void main(){
+  vUv=uv;
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+}`;
+export function createBurnFXMaterial(u, kernel, vertex=burnVertex) {
+  return raw(precision+burnFrame+`
+in vec3 position;in vec2 uv;
+uniform mat4 modelViewMatrix,projectionMatrix;
+out vec2 vUv;
+`+vertex, precision+fxDepth+burnFrame+`
+in vec2 vUv;
+out vec4 result;
+const vec3 cherry=vec3(2.9,.044,.008), flame=vec3(4.5,.45,.06), gold=vec3(6.5,2.2,.35);
+`+kernel+`
+void main(){
+  vec4 fire=burn();
+  if(fire.a<.001)discard;
+  result=vec4(clamp(fire.rgb,0.,12.),clamp(fire.a,0.,1.)*softVisibility(.065));
+}`, u, { transparent:true, depthTest:false, depthWrite:false, blending:T.AdditiveBlending,
+    side:T.DoubleSide, forceSinglePass:true });
+}
+
+export function createAfterburnerFXMaterial(u, phase) {
+  return createBurnFXMaterial({ ...u, uPhase:uniform(phase) }, `
+uniform float uPhase;
+in float vFacing;
+vec4 burn(){
+  float t=vUv.y, a=vUv.x*6.2831853;
+  float curl=.5+.5*sin(3.*a-20.*t+11.*uTime+uPhase+sin(10.*t-18.*uTime));
+  float ridge=1.-smoothstep(.02,.15,abs(fract(t*5.5-.06*sin(uTime*22.))-.5));
+  float flicker=.75+.25*cos(t*35.-uTime*32.+uPhase);
+  float core=smoothstep(.1,.76,abs(vFacing))*(1.-smoothstep(.06,.7,t));
+  vec3 col=mix(cherry,flame,clamp(curl*(1.-t)+ridge*.55,0.,1.));
+  col=mix(col,gold,core)+vec3(1.4,1.35,.86)*core*core;
+  col+=flame*ridge*flicker;
+  float fade=1.-smoothstep(.37,1.,t+.15*(1.-curl));
+  float aFire=(.17+.21*curl+.32*core+.21*ridge)*fade*flicker;
+  return vec4(col,aFire*uOverload*(gl_FrontFacing?1.:.44));
+}`, `
+in vec3 normal;
+uniform mat3 normalMatrix;
+uniform float uPhase;
+out float vFacing;
+void main(){
+  vUv=uv;
+  float t=uv.y, angle=uv.x*18.84956-20.*t+11.*uTime+uPhase;
+  float wave=6.2831853*(t*5.5-.06*sin(uTime*22.));
+  vec3 p=position;
+  p.xy*=1.+.21*cos(wave)+.16*sin(angle)+.09*sin(32.*t-uTime*25.);
+  p.xy+=t*t*.088*vec2(cos(12.*t-uTime*19.+uPhase),sin(9.*t-uTime*22.));
+  vec4 viewPos=modelViewMatrix*vec4(p,1.);
+  vec3 viewN=normalMatrix*normal;
+  vFacing=dot(viewN/max(length(viewN),1e-6),-viewPos.xyz/max(length(viewPos.xyz),1e-6));
+  gl_Position=projectionMatrix*viewPos;
+}`);
 }

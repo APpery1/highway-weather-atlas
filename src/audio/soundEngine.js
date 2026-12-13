@@ -210,6 +210,7 @@ export function createSoundEngine() {
   let windGain = null;
   let turbo = null, turboGain = null, ramFilter = null, ramGain = null;
   const dodgeVoices = [];
+  let burnBus, furnace, jet, vent, ignitionBass, ignitionFlare, ventRelease;
   let rainFilter = null;
   let rainGain = null;
   let sprayFilter = null;
@@ -254,6 +255,25 @@ export function createSoundEngine() {
     src.start();
     loopingSources.push(src);
     return src;
+  }
+
+  // A filtered loop can act as either a continuous bed or a retriggerable transient.
+  function burnVoice(buffer, type, hz, q) {
+    const level = ctx.createGain();
+    level.gain.value = 0;
+    level.connect(burnBus);
+    const source = buffer ? ctx.createBiquadFilter() : ctx.createOscillator();
+    source.type = type;
+    source.frequency.value = hz;
+    source.connect(level);
+    if (buffer) {
+      source.Q.value = q;
+      makeLoop(buffer, source);
+    } else {
+      source.start();
+      loopingSources.push(source);
+    }
+    return { hz: source.frequency, gain: level.gain };
   }
 
   function initGraph() {
@@ -388,6 +408,16 @@ export function createSoundEngine() {
     ramFilter.connect(ramGain);
     ramGain.connect(dryBus);
     makeLoop(brownBuf, ramFilter);
+
+    burnBus = ctx.createGain();
+    burnBus.gain.value = 0;
+    burnBus.connect(dryBus);
+    furnace = burnVoice(brownBuf, 'lowpass', 122, 2.5);
+    jet = burnVoice(pinkBuf, 'bandpass', 1550, .95);
+    vent = burnVoice(whiteBuf, 'highpass', 3800, .8);
+    ignitionBass = burnVoice(null, 'sine', 110);
+    ignitionFlare = burnVoice(pinkBuf, 'bandpass', 840, .7);
+    ventRelease = burnVoice(whiteBuf, 'bandpass', 4100, 1.2);
 
     // Two bell partials, a sub drop, three chord tones and a compressor sweep.
     for (let i = 0; i < 7; i++) {
@@ -713,7 +743,7 @@ export function createSoundEngine() {
 
     const s = state || null;
     const rawSpeed = s && Number.isFinite(s.speedKmh) ? s.speedKmh : 0;
-    const speedKmh = clamp(rawSpeed, 0, 350);
+    const speedKmh = clamp(rawSpeed, 0, 1200);
     const throttle = s && s.throttle ? 1 : 0;
     const braking = s && s.braking ? 1 : 0;
     const crashing = !!(s && s.crashing);
@@ -764,8 +794,19 @@ export function createSoundEngine() {
 
     const now = ctx.currentTime;
     const speedNorm = Math.min(1, speedKmh / 220);
-    const od = crashing ? 0 : Math.max(0, (speedKmh - 220) / 130);
-    turbo.frequency.setTargetAtTime(840 + od * (870 + 165 * throttle) + 28 * rpmNorm, now, .085);
+    const od = crashing ? 0 : clamp((rawSpeed - 220) / 130, 0, 1);
+    const extra = 1 - Math.exp(-Math.max(0, speedKmh - 350) / 310);
+    const burn = !paused && !crashing && s?.overload ? 1 : 0;
+    const thrust = !paused && !crashing && !burn && s?.overloadThrust ? 1 : 0;
+    const extreme = burn && s.overloadExtreme ? 1 : 0;
+    const release = (burn || thrust) && s.overloadBraking ? 1 : 0;
+    burnBus.gain.setTargetAtTime(burn || thrust ? 1 : 0, now, (burn || thrust) ? .008 : .025);
+    furnace.hz.setTargetAtTime(105 + extreme * 53 + throttle * 27, now, .045);
+    furnace.gain.setTargetAtTime(burn * .32 + extreme * .11, now, .025);
+    jet.hz.setTargetAtTime(1100 + speedNorm * 680 + extreme * 830 + extra * 280 + thrust * 320, now, .045);
+    jet.gain.setTargetAtTime(burn * .28 + extreme * .12 + thrust * .13 - release * (burn ? .17 : .06), now, .025);
+    vent.gain.setTargetAtTime(release * (burn ? .095 : .065), now, .02);
+    turbo.frequency.setTargetAtTime(840 + od * (870 + 165 * throttle) + 28 * rpmNorm + 320 * extra, now, .085);
     turboGain.gain.setTargetAtTime(od * (.018 + .009 * throttle), now, .065);
     ramFilter.frequency.setTargetAtTime(160 + od * 360, now, .08);
     ramGain.gain.setTargetAtTime(.24 * od, now, .09);
@@ -906,8 +947,28 @@ export function createSoundEngine() {
     sub.stop(now + 2.55);
   }
 
-  function sweep(index, at, from, to, peak, attack, duration) {
-    const { hz, gain } = dodgeVoices[index];
+  function playOverloadThrust() {
+    if (!canEmit()) return;
+    const at = ctx.currentTime + .004;
+    burnBus.gain.setTargetAtTime(1, ctx.currentTime, .005);
+    sweep(ignitionFlare, at, 2800, 720, .34, .016, .28);
+  }
+
+  function playOverloadIgnite(extreme) {
+    if (!canEmit()) return;
+    const at = ctx.currentTime + .004;
+    burnBus.gain.setTargetAtTime(1, ctx.currentTime, .005);
+    sweep(ignitionBass, at, extreme ? 155 : 112, 30, extreme ? .46 : .35, .008, .3);
+    sweep(ignitionFlare, at, extreme ? 4600 : 3150, 380, .76, .02, .42);
+  }
+
+  function playOverloadBrake() {
+    if (!canEmit()) return;
+    sweep(ventRelease, ctx.currentTime + .004, 6200, 950, .37, .012, .36);
+  }
+
+  function sweep(voice, at, from, to, peak, attack, duration) {
+    const { hz, gain } = voice;
     hz.cancelScheduledValues(at);
     hz.setValueAtTime(from, at);
     hz.exponentialRampToValueAtTime(to, at + duration);
@@ -921,19 +982,19 @@ export function createSoundEngine() {
   function playDodge(tier = 'safe') {
     if (!canEmit()) return;
     const at = ctx.currentTime + .004, root = tier === 'close' ? 880 : 659.25;
-    sweep(0, at, root, root * 1.03, .10, .006, .23);
-    sweep(1, at + .043, root * 1.5, root * 1.53, .055, .005, .18);
+    sweep(dodgeVoices[0], at, root, root * 1.03, .10, .006, .23);
+    sweep(dodgeVoices[1], at + .043, root * 1.5, root * 1.53, .055, .005, .18);
   }
 
   function playExtremeDodge(stacks = 0) {
     if (!canEmit()) return;
     const at = ctx.currentTime + .004, od = clamp(stacks, 0, 13) / 13;
     const root = 440 * (1 + .5 * od);
-    sweep(2, at, 103, 18, .34, .006, .31);
-    sweep(3, at + .012, root, root * 1.10, .105, .012, .46);
-    sweep(4, at + .049, root * 1.25, root * 1.375, .082, .01, .43);
-    sweep(5, at + .083, root * 1.5, root * 1.65, .072, .009, .52);
-    sweep(6, at, 360, 1930 + od * 680, .048, .13, .40);
+    sweep(dodgeVoices[2], at, 103, 18, .34, .006, .31);
+    sweep(dodgeVoices[3], at + .012, root, root * 1.10, .105, .012, .46);
+    sweep(dodgeVoices[4], at + .049, root * 1.25, root * 1.375, .082, .01, .43);
+    sweep(dodgeVoices[5], at + .083, root * 1.5, root * 1.65, .072, .009, .52);
+    sweep(dodgeVoices[6], at, 360, 1930 + od * 680, .048, .13, .40);
   }
 
   function playNearMiss(relSpeedKmh = 60, combo = 1) {
@@ -1093,6 +1154,7 @@ export function createSoundEngine() {
 
   function setPaused(value) {
     paused = !!value;
+    if (paused && ctx && burnBus && !disposed) burnBus.gain.setTargetAtTime(0, ctx.currentTime, .015);
     syncMasterGain();
     syncRadioGain();
   }
@@ -1120,6 +1182,7 @@ export function createSoundEngine() {
     }
     loopingSources.length = 0;
     dodgeVoices.length = 0;
+    burnBus = null;
     if (masterGain) {
       try {
         masterGain.disconnect();
@@ -1146,6 +1209,7 @@ export function createSoundEngine() {
     playThunder,
     playDodge,
     playExtremeDodge,
+    playOverloadIgnite, playOverloadThrust, playOverloadBrake,
     playNearMiss,
     playLaneChange,
     playExplosion,

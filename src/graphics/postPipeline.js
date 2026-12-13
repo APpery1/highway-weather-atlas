@@ -104,6 +104,7 @@ void main(){
 const composite = head + `
 uniform sampler2D tAux,tBloom,tSceneDepth;
 uniform float uTime,uRainLens,uSpeedNorm,uOverdrive,uOverdrivePulse;
+uniform float uOverload,uOverloadExtreme,uOverloadPulse,uOverloadBrake,uOverloadThrust,uOverloadThrustPulse;
 float hash(vec2 p){return fract(sin(dot(p,vec2(49.7,87.3)))*21346.1);}
 vec3 slipstream(vec2 radial,float r){
   // Angular bins close at +/- pi. Width in pixels stays legible on narrow screens.
@@ -118,6 +119,7 @@ vec3 slipstream(vec2 radial,float r){
   float filament=1.-smoothstep(.009,.032+.72*pixel,offset);
   float goldMask=step(.58,hash(vec2(id,9.)));
   vec3 hue=mix(vec3(.58,.92,1.),mix(vec3(.42,.96,1.),vec3(1.,.78,.28),goldMask),uOverdrive);
+  hue=mix(hue,mix(vec3(3.8,.105,.012),vec3(4.4,1.43,.095),goldMask),uOverload);
   return hue*filament*envelope*smoothstep(.27,.58,r)*smoothstep(.24,.86,seed);
 }
 void main(){
@@ -138,7 +140,7 @@ void main(){
       float strength=(1.-smoothstep(.55,1.,r2))*uRainLens;
       uv+=normal.xy*normal.z*.008*strength;
       float lowerArc=exp(-54.*(r2-.57)*(r2-.57))*smoothstep(.04,.64,-q.y);
-      float sparkle=pow(max(0.,dot(normal,normalize(vec3(-.38,.46,.80)))),34.);
+      float sparkle=pow(max(1e-6,dot(normal,normalize(vec3(-.38,.46,.80)))),34.);
       glint=(.10*lowerArc+.32*sparkle)*strength;
       if(textureLod(tAux,uv,0.0).a>.5){uv=vUv;glint=0.;}
     }
@@ -146,11 +148,13 @@ void main(){
   vec3 c=textureLod(tInput,uv,0.0).rgb;
   vec2 radial=vUv-vec2(.5,.46);
   float r=length(radial);
-  float speed=smoothstep(135./220.,1.,uSpeedNorm)*smoothstep(.17,.58,r);
+  float heat=uOverload*(.72+.28*uOverloadExtreme);
+  float gust=clamp(.28*uOverloadThrust+.34*uOverloadThrustPulse,0.,.52);
+  float speed=max(max(.56*heat,gust),smoothstep(135./220.,1.,uSpeedNorm))*smoothstep(.17,.58,r);
   if(!hero && speed>.001){
     float w=1.;
-    vec2 split=radial*speed*mix(.0044,.0075,uOverdrive);
-    float stride=mix(.0165,.024,uOverdrive);
+    vec2 split=radial*speed*min(.011,mix(.0044,.0075,uOverdrive)+heat*.004+gust*.002);
+    float stride=min(.032,mix(.0165,.024,uOverdrive)+heat*.009+gust*.004);
     for(int k=1;k<=7;k++){
       vec2 tap=uv-radial*(float(k)*speed*stride);
       if(max(textureLod(tAux,tap,0.0).a,max(textureLod(tAux,tap+split,0.0).a,textureLod(tAux,tap-split,0.0).a))>.5)continue;
@@ -160,25 +164,48 @@ void main(){
     c/=w;
   }
   // Bloom is already low frequency. Composite it once, outside the 7-tap loop.
-  c=max(c+.39*textureLod(tBloom,uv,0.0).rgb+glint,0.);
-  if(!hero && r>.27 && uSpeedNorm>158./220.){
-    float rush=smoothstep(158./220.,1.,uSpeedNorm);
+  float gain=.39+(hero?0.:min(.08,.045*heat+.035*uOverloadPulse));
+  c=max(c+gain*textureLod(tBloom,uv,0.0).rgb+glint,0.);
+  if(!hero && r>.27 && (uSpeedNorm>158./220. || heat>.001 || gust>.001)){
+    float rush=max(max(.75*heat,clamp(.46*uOverloadThrust+.48*uOverloadThrustPulse,0.,1.)),smoothstep(158./220.,1.,uSpeedNorm));
     float sky=step(.999999,textureLod(tSceneDepth,vUv,0.0).r);
     float visibility=aux.r>.02?.08:mix(1.,.28,aux.b*(1.-sky));
     c+=slipstream(radial,r)*rush*visibility*(.67+.68*uOverdrive);
   }
+  if(!hero && uOverloadThrustPulse>.001 && heat<.5){
+    vec2 lens=radial*uPixel.yx/max(max(uPixel.x,uPixel.y),1e-6);
+    float wave=abs(length(lens)-(.08+.52*(1.-uOverloadThrustPulse)));
+    c+=vec3(.78,1.35,1.75)*uOverloadThrustPulse*(1.-heat)*(.24*exp(-wave*95.)+.06*exp(-wave*24.));
+  }
   if(!hero && uOverdrivePulse>.001){
     vec2 p=abs(vUv*2.-1.);
-    float rim=pow(dot(p*p*p,p*p*p),1./6.);
+    float rim=pow(max(dot(p*p*p,p*p*p),1e-6),1./6.);
     float wave=abs(rim-(1.09-.31*uOverdrivePulse));
     float halo=.24*exp(-wave*48.)+.12*smoothstep(.76,1.,rim);
     vec3 tint=mix(vec3(.08,.85,1.),vec3(1.,.68,.14),smoothstep(.13,.92,p.y));
-    c+=tint*halo*uOverdrivePulse;
+    c+=tint*halo*uOverdrivePulse*(1.-uOverload);
+  }
+  if(!hero && heat>.001){
+    vec2 p=abs(2.*vUv-1.);
+    float rim=max(p.x,p.y);
+    float phase=dot(p,vec2(18.,24.))-uTime*6.;
+    float curl=sin(phase+1.4*sin(p.x*35.+p.y*12.-uTime*4.));
+    float flicker=.5+.5*sin(2.3*phase+curl*1.6);
+    float front=.87+.064*curl+.043*flicker;
+    float tongues=smoothstep(front,front+.13,rim);
+    float shade=smoothstep(.63,1.,rim)*heat;
+    c*=1.-vec3(.14,.46,.52)*shade;
+    c+=vec3(4.5,.32,.022)*heat*(.032*shade+(.14+.15*flicker+.07*uOverloadBrake)*tongues);
+    if(uOverloadPulse>.001){
+      vec2 lens=radial*uPixel.yx/max(max(uPixel.x,uPixel.y),1e-6);
+      float wave=abs(length(lens)-(.07+.55*(1.-uOverloadPulse)));
+      c+=vec3(4.5,.45,.06)*uOverloadPulse*(.56*exp(-wave*108.)+.13*exp(-wave*23.));
+    }
   }
   c=clamp(c,vec3(0.),vec3(64.));
   c=clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),0.,1.);
   c*=1.-.13*smoothstep(.16,.72,r);
-  c=mix(12.92*c,1.055*pow(c,vec3(1./2.4))-.055,step(vec3(.0031308),c));
+  c=mix(12.92*c,1.055*pow(max(c,vec3(1e-6)),vec3(1./2.4))-.055,step(vec3(.0031308),c));
   float ign=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
   result=vec4(c+(ign-.5)/255.,1.);
 }`;

@@ -2,7 +2,7 @@
 
 > 交接日期：2026-12-13  
 > 项目仓库：`D:\code\高架环游`（Git `main` 分支）  
-> 当前状态：**阶段性研发任务全部完成**，Slice 1 → Slice 11 均已通过生产构建与 RTX 4060 无头 Edge WebGL2 实机视觉/逻辑验收（**0 控制台报错、0 警告、0 WebGL 错误、0 外部网络请求、0 NaN**）。
+> 当前状态：**阶段性研发任务全部完成**，Slice 1 → Slice 13 均已通过生产构建与 RTX 4060 无头 Edge WebGL2 实机视觉/逻辑验收（**0 控制台报错、0 警告、0 WebGL 错误、0 外部网络请求、0 NaN**）。
 
 ---
 
@@ -11,9 +11,9 @@
 在修改任何代码前，请先浏览以下三份项目基线文档：
 1. `AGENTS.md` — 净室版权红线、WebGL2 MRT 架构契约与交付纪律（Codex/子代理通用守则）；
 2. `PLAN.md` — 原始垂直切片规划与设计理念；
-3. 本文档 `docs/HANDOFF.md` — **现网最新真相源（Single Source of Truth）**，涵盖后期新增的 Slice 6–11 变更（去画意、默认晴天、橙白 UI、第一人称手套、350 KM/H 过载、一命挑战结算、3D/2D 双向切换与手机横屏优先）。
+3. 本文档 `docs/HANDOFF.md` — **现网最新真相源（Single Source of Truth）**，涵盖后期新增的 Slice 6–13 变更（去画意、默认晴天、第一人称手套、350 KM/H 过载、一命挑战结算、3D/2D 双向切换、手机横屏优先、Slice 12 全套 3D 漫画涂鸦风 UI + 方案 A 磨砂开始界面，以及 Slice 13 **主动技能「超载 / 极限超载」（`Shift` 消耗 1 层过载获 2.0 秒加速/急刹 +40% 与无上限车速；`< 400 KM/H` 触发清爽气流瞬时推进，`>= 400 KM/H` 燃爆独立完全燃烧火红特效、顶部火焰「极限超载」与挑战得分翻倍）**）。
 
-> ⚠️ **注意**：`PLAN.md` 是立项初期规划，部分早期默认值后来应用户要求已更新（例如默认天气已改为 `sunny`、画意滤波已取消、UI 已改为橙白配色、新增第 4 机位第一人称与 350 KM/H 过载）。**遇到冲突时一律以当前代码和本文档为准。**
+> ⚠️ **注意**：`PLAN.md` 是立项初期规划，部分早期默认值后来应用户要求已更新（例如默认天气已改为 `sunny`、画意滤波已取消、3D 界面已升级为漫画涂鸦风并新增磨砂开屏开始界面、新增第 4 机位第一人称与 350 KM/H 过载）。**遇到冲突时一律以当前代码和本文档为准。**
 
 ---
 
@@ -25,7 +25,7 @@
 
 ---
 
-## 3. 里程碑演进历史（Slice 1 → Slice 11）
+## 3. 里程碑演进历史（Slice 1 → Slice 13）
 
 | 阶段 | 核心交付 |
 | :--- | :--- |
@@ -39,7 +39,9 @@
 | **Slice 8** (`4643540`) | 第 4 机位第一人称视角、3D/2D 统一 `ESC` 暂停设置菜单与双向跳转、休闲模式同步解锁【极限避让】但不计分、350 km/h 追尾尾焰收束 |
 | **Slice 9** (`cf97727`) | 第一人称立体羽毛前臂与翡翠金边骑行手套握把、默认启动改为 **3D 晴天**、永久取消画意滤波、文案统一简化为 `切换到 2D` / `切换到 3D`、全站焕新为**陶瓷白 × 活力橙** UI |
 | **Slice 10** (`9491c4b`) | 跨浏览器全屏切换（`F` 键 + 气象台钮 + 3D/2D 暂停开关）、手机端横屏优先引导层（`一键全屏横屏` + `screen.orientation.lock('landscape')` + `844×390` 横屏专属布局） |
-| **Slice 11**（当前提交） | **挑战模式一命不可复活 + 撞车即结算得分（仅 `R` 键/重开钮重玩）**、非线性高速得分曲线与三项分项结算面板、社会车辆无规律随机变道（提前 `1.75~2.85s` 闪烁高亮转向灯）与突发急减速（抢先 `0.28s` 亮高位+双刹车红灯） |
+| **Slice 11** (`91ba505`) | **挑战模式一命不可复活 + 撞车即结算得分（仅 `R` 键/重开钮重玩）**、非线性高速得分曲线与三项分项结算面板、社会车辆无规律随机变道（提前 `1.75~2.85s` 闪烁高亮转向灯）与突发急减速（抢先 `0.28s` 亮高位+双刹车红灯） |
+| **Slice 12**（未提交） | **3D 全界面重制为纯 CSS + 内联 SVG「漫画涂鸦风格」（暖纸白 `#FFF9ED` × 墨黑粗描边 `#141418` × 硬投影 × 网点 × 警示斜纹 × 喷漆滴落 × 炸裂星标）**；新增**方案 A 全屏漫画磨砂玻璃开始界面**（背后 3D 72 km/h 实时巡航，点「开始飙车 GO!」后 `0.55s` 磨砂消散变锐利 + 三次缓出推镜切入驾驶位）与四分镜 **游戏指南弹窗**，双态复用系统设置弹窗并保持手机竖屏引导不遮转场与自动挂起防撞车；`public/classic-2d.html` 保持原样不动 |
+| **Slice 13**（当前未提交） | **主动技能「超载 / 极限超载」**：按 `Shift`（手机端配独立 `#touchOverload` 触控钮）消耗 1 层过载获得 **2.0 秒** 超载 Buff（油门加速与急刹减速双向 **+40%**、暂时解除速度上限；未续杯时超限速度平滑回落至当前上限、未达上限保持不变）；**两段式视觉/声景分流**：`< 400 KM/H` 严禁红色火焰，仅触发**冰白/电光青瞬时气流推动**（3D 空气动力学推进环 + 6 股气流丝带增强 + 清爽气流速度线与推进音效 + 青色「超载推进 / 超载急刹」HUD）；车速突破 **`400 KM/H`** 瞬间自动燃爆进入 **「极限超载」**——解锁独立**完全燃烧火红 3D FX**（双联加力红焰、涡旋热浪、点火激波环、余烬火舌与急刹侧向泄压焰、沥青灼烧带，第一人称自动护视线）、后处理炽红速度线/热浪边晕、WebAudio 熔炉轰鸣、顶部冒火漫画大标「极限超载」与挑战得分 **×2**，并配无上限高速（`>350–700+ km/h`）车流/物理/FOV 安全护栏 |
 
 ---
 
@@ -47,23 +49,23 @@
 
 | 文件路径 | 核心职责与关键接口 |
 | :--- | :--- |
-| `index.html` | 3D 页面入口、HUD、移动端顶栏/触控踏板、`#rotatePrompt` 横屏引导、`#settlementOverlay` 挑战结算卡、`<dialog id="pauseModal">` 暂停设置弹窗 |
-| `public/classic-2d.html` | 2D 模式单页（行 1–2280 为原版代码勿动；行 2281+ 为独立注入的橙白暂停菜单、全屏与横屏引导） |
-| `src/main.js` | 60Hz 固定步长主循环、`shots[0..3]` 4 机位相机、Floating-Origin 重中心、TTC 避让与【极限避让】过载逻辑、挑战模式一命结算状态机、`window.__HIGHWAY_DEBUG__` 调试接口 |
+| `index.html` | 3D 页面入口、漫画涂鸦风 `#startScreen` 开始界面与 6 卡 `#guideModal` 游戏指南、HUD（含顶部燃烧火焰 `#overloadBanner`）、移动端顶栏/触控踏板（含独立 `#touchOverload` 按钮）、`#rotatePrompt` 横屏引导、`#settlementOverlay` 挑战结算卡、`<dialog id="pauseModal">` 双态暂停/设置弹窗 |
+| `public/classic-2d.html` | 2D 模式单页（行 1–2280 为原版代码勿动；行 2281+ 为独立注入的橙白暂停菜单、全屏与横屏引导，**Slice 12–13 按用户要求未做视觉换装，继续保持原样**） |
+| `src/main.js` | 60Hz 固定步长主循环、开屏 72 km/h 实时巡航与 `0.55s` 相机推镜转场、**`OVERLOAD_SECONDS = 2` / `OVERLOAD_ACCEL_MULT = 1.4` / `OVERLOAD_INFERNO_KMH = 400` 主动技能「超载 / 极限超载」两段式状态机（+40% 双向加减速、无上限飙车、平滑回落、400+ 自动燃爆与 ×2 挑战得分）**、`runOriginS` 连续里程、`rotateBlocked` 竖屏挂起保护、`shots[0..3]` 4 机位相机（硬上限 FOV 防畸变）、Floating-Origin 重中心、TTC 避让与【极限避让】过载逻辑、挑战模式一命结算状态机、`window.__HIGHWAY_DEBUG__` 调试接口 |
 | `src/config/weather.js` | 6 套天气线性光调色板（默认 `sunny`）、日落过渡弧线与暴雪延迟积雪状态机 |
-| `src/graphics/mrtMaterials.js` | GLSL3 MRT 材质工厂、`frameUniforms()` / `syncWeather()`、共享 `cityAir` / `cityHorizon` 大气模块、`12-tap` 旋转 PCF 阴影、`uOverdrive` / `uOverdrivePulse` 马赫钻石焰着色器 |
-| `src/graphics/postPipeline.js` | 5 阶段管线：`stylize`（SSR + 暖暗色部件墨线；画意 Kuwahara 已永久关闭）→ `fxScene` 叠加 → 5 级 Bloom 下/上采样（含防 NaN/Inf 过滤）→ `composite`（主角保护径向模糊 + RGB 色散 + 双色动漫速度线 + 超频脉冲环 + ACES 色调映射）→ `FXAA` |
+| `src/graphics/mrtMaterials.js` | GLSL3 MRT 材质工厂、`frameUniforms()` / `syncWeather()`、共享 `cityAir` / `cityHorizon` 大气模块、`12-tap` 旋转 PCF 阴影、`uOverdrive` / `uOverdrivePulse`、**`uOverloadThrust / uOverloadThrustPulse`（`< 400` 气流推进）与 `uOverload / uOverloadExtreme / uOverloadPulse / uOverloadBrake`（`>= 400` 完全燃烧火红着火/涡旋/灼烧带）**着色器 |
+| `src/graphics/postPipeline.js` | 5 阶段管线：`stylize`（SSR + 暖暗色部件墨线；画意 Kuwahara 已永久关闭）→ `fxScene` 叠加 → 5 级 Bloom 下/上采样（含防 NaN/Inf 过滤）→ `composite`（主角保护径向模糊 + RGB 色散 + 双色/火红炽金动漫速度线 + 燃烧边缘热浪暗角 + 超频/超载点火冲击波环 + ACES 色调映射）→ `FXAA` |
 | `src/graphics/textures.js` | Canvas2D + Sobel 沥青法线/积水贴图、中文双语高架龙门路牌、8 款都市广告牌 |
 | `src/world/trackMath.js` | 确定性等弧长傅里叶高架曲线、`sampleTrack` / `sampleLane`、`CHUNK_LENGTH = 40`、`LANE_COUNT = 4`、`BRIDGE_PERIOD` |
 | `src/world/viaduct.js` | 15 槽流式高架、云江双塔斜拉桥、弧形隔音屏、猫眼道钉、龙门架、延伸至 `±560m` 沉入地平线的下层横穿立交 |
 | `src/world/cityscape.js` | 10 槽流式 8 类建筑群、近景低层裙房（`terrace`）、Layer 3 外环远景轮廓（`horizon`）、有机城市基底与云江水面 |
 | `src/world/skyWeather.js` | 启动期一次性烘焙 `2048×1024` 无缝 3D 域扭曲 FBM 积云 + 多层远景图集、三区带状闪电、6 池 3D 天气粒子 |
-| `src/entities/pelicanBike.js` | 鹈鹕骑手 + 翡翠鬼火超跑、第一人称 `setFirstPerson()`（隐藏头/喙/躯干，保留抬升车把 + 立体手套前臂 IK）、3D 锥形音障蒸汽环（`vapor`）、3 阶尾焰/气动丝带/火花/水花雪雾 |
-| `src/entities/traffic.js` | 14 槽零 GC 立体 4 车型车流、无规律变道（提前 `1.75~2.85s` 闪烁 9.8 HDR 琥珀转向灯）、偶发急刹（`0.28s` 预亮 13.2 HDR 猩红刹车灯）、数学 `wouldWall()` 防四车道封死 |
+| `src/entities/pelicanBike.js` | 鹈鹕骑手 + 翡翠鬼火超跑、第一人称 `setFirstPerson()`（隐藏头/喙/躯干及前部超载热浪壳，保留抬升车把 + 立体手套前臂 IK）、3D 锥形音障蒸汽环、**独立火红完全燃烧超载 VFX（炽红双联加力尾焰、燃烧涡旋与点火环、余烬火舌与急刹侧向泄压焰池、沥青灼烧带）**、无上限高速粒子防频闪保护 |
+| `src/entities/traffic.js` | 14 槽零 GC 立体 4 车型车流、无规律变道（提前 `1.75~2.85s` 闪烁 9.8 HDR 琥珀转向灯）、偶发急刹（`0.28s` 预亮 13.2 HDR 猩红刹车灯）、数学 `wouldWall()` 防四车道封死（超 350 km/h 动态扩展生成视距与平滑防墙间距，杜绝单帧急停） |
 | `src/entities/explosion.js` | GPU 实例化 3D 爆炸火球、冲击波环、弹道火花与弹跳 MRT 碎片（`CRASH_TIME = 1.9`） |
-| `src/audio/soundEngine.js` | 零音频文件 WebAudio：6 挡 + OD 涡轮声浪、40m 伸缩缝双轮节拍、声屏障卷积混响、6 天气噪声床、多普勒擦肩/极限避让/爆炸音、96 BPM Lo-Fi 电台（带 `navigator.userActivation` 防警告保护） |
-| `src/ui/hud.js` | DOM 绑定、仪表盘同步、`ESC` 暂停菜单、挑战结算面板、`Fullscreen API` + `screen.orientation.lock('landscape')`、`setPointerCapture` 双指多点触控 |
-| `src/ui/styles.css` | 全局**陶瓷霜白 × 活力日落橙（`#fffcf8` / `#f26a1b`）**响应式样式（桌面 `1280×720`、手机横屏 `844×390`、手机竖屏引导层） |
+| `src/audio/soundEngine.js` | 零音频文件 WebAudio：6 挡 + OD 涡轮声浪（超 350 km/h 有界延展防削波）、**独立超载燃烧循环（熔炉轰鸣 + 加力喷流 + 急刹泄压）与 `playOverloadIgnite / playOverloadBrake`**、40m 伸缩缝双轮节拍、声屏障卷积混响、6 天气噪声床、多普勒擦肩/极限避让/爆炸音、96 BPM Lo-Fi 电台（带 `navigator.userActivation` 防警告保护） |
+| `src/ui/hud.js` | DOM 绑定、开始界面/游戏指南/双态系统设置联动与键盘隔离、仪表盘同步、挑战结算面板、`Fullscreen API` + `screen.orientation.lock('landscape')` + 竖屏提示状态同步、`setPointerCapture` 双指多点触控 |
+| `src/ui/styles.css` | 3D 全界面**漫画涂鸦风（暖纸白 `#FFF9ED` / 墨黑 `#141418` / 日落橙 `#FF641A` / 翡翠青 `#00E5A0` / 波普黄 `#FFD426` / 珊瑚红 `#FF3358`）**纯 CSS + 内联 SVG 响应式样式（含 `-webkit-mask-image` 兼容、方案 A 磨砂转场、桌面 `1280×720`、手机横屏 `844×390`、手机竖屏 `390×844`） |
 
 ---
 
@@ -90,15 +92,17 @@
 
 ## 6. 调试接口与自动化验收指南
 
-### `?debug=1` 调试句柄（`window.__HIGHWAY_DEBUG__`）
-启动 `npm run dev` 或 `npm run preview` 后访问 `/?debug=1` 即可调用：
+### `?debug=1` 调试句柄（`window.__HIGHWAY_DEBUG__`，仅限本地环境）
+- 出于线上游戏隔离安全考虑，`src/main.js` 仅在本地环境（`localhost / 127.0.0.1 / [::1] / 0.0.0.0 / file:`）且带 `?debug=1` 时暴露 `window.__HIGHWAY_DEBUG__`；线上链接（如 GitHub Pages）完全不暴露该接口；
+- 独立演示外挂目录 `autopilot/`（`autopilot.js / launch-demo.mjs / verify-autopilot.mjs / README.md`）仅保留在源码仓库供本地运行，绝不被 `index.html` / `src/` 引用，也绝不进入 `dist/` 生产构建与 GitHub Pages 部署产物。
+- 启动 `npm run dev` 或 `npm run preview` 后访问 `http://127.0.0.1:.../ ?debug=1` 即可调用：
 - 场景控制：`setWeather(key, instant)`、`setTransitionSnapshot(from, to, u)`、`setCameraPreset(0..3)`、`teleport(metres)`、`setLane(0..3, instant)`、`triggerLightning(0..2)`、`pause(bool)`；
-- 玩法控制：`setMode('casual' | 'challenge')`、`setOverdriveStacks(0..13)`、`setSimulatedSpeed(kmh, allowOverdrive)`、`spawnTrafficTest(lane, relMeters, speedKmh, archetypeIndex)`、`resetRun()`；
-- UI/音频控制：`setPauseMenuOpen(bool)`、`setAudioMuted(bool)`、`setRadioEnabled(bool)`、`toggleFullscreen()`；
-- 确定性步进与像素探针：`step(dtSeconds, count)`、`getState()`、`samplePixels()`（返回 `meanLuma / stdLuma / hasNaN`）。
+- 玩法控制：`setMode('casual' | 'challenge')`、`setOverdriveStacks(0..13)`、`triggerOverload()`、`setSimulatedSpeed(kmh, allowOverdrive)`、`spawnTrafficTest(lane, relMeters, speedKmh, archetypeIndex)`、`resetRun()`；
+- UI/音频控制：`startGame(instant)`、`setTitleOpen(bool)`、`setGuideOpen(bool)`、`setPauseMenuOpen(bool)`、`setAudioMuted(bool)`、`setRadioEnabled(bool)`、`toggleFullscreen()`；
+- 确定性步进与像素探针：`step(dtSeconds, count)`、`getState()`（含 `titleOpen / titleTransition / guideOpen / runDistanceS / rotateBlocked / overloadActive / overloadTimer / overloadExtreme / overloadChain / overloadBraking / scoreMultiplier / overloadReady` 等完整状态）、`samplePixels()`（返回 `meanLuma / stdLuma / hasNaN`）。
 
 ### 无头浏览器自动化 QA 习惯（Windows）
-- 仓库 `.gitignore` 已忽略 `.codex-tasks/`，该目录保留了各阶段零依赖纯 Node CDP 脚本（`qa-slice5.mjs` ~ `qa-slice11-final.mjs`），直接调用本机 Edge (`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`) + `vite preview` 在真实 RTX 4060 WebGL2 下截图与断言；
+- 仓库 `.gitignore` 已忽略 `.codex-tasks/`，该目录保留了各阶段零依赖纯 Node CDP 脚本（`qa-slice5.mjs` ~ `qa-slice13-pm.mjs`），直接调用本机 Edge (`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`) + `vite preview` 在真实 RTX 4060 WebGL2 下截图与断言；
 - Windows 上关闭子进程树必须使用 `taskkill /T /F /PID <pid>`，避免 `vite preview` 残留占用端口；
 - 交付前标准命令：
   ```powershell

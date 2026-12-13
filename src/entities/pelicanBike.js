@@ -1,5 +1,7 @@
 import * as T from 'three';
 import {
+  createAfterburnerFXMaterial,
+  createBurnFXMaterial,
   createCelMRTMaterial,
   createGhostfireFlameFXMaterial,
   createGroundPoolFXMaterial,
@@ -502,6 +504,77 @@ function createFlamePlumeGeometry(baseR = 0.056, radialSegs = 16, lengthSegs = 1
   return geo;
 }
 
+// The indexed quad pool never needs a buffer upload after initialization. Simulated
+// time drives each lifetime, so pausing and fixed-step replay freeze even the sparks.
+function createBurnParticles(u) {
+  const count = 180, geo = new T.BufferGeometry();
+  const centers = new Float32Array(count * 12), seeds = new Float32Array(count * 12);
+  const corners = new Float32Array(count * 8), indices = new Uint16Array(count * 6);
+  for (let i = 0; i < count; i++) {
+    // Paired exhausts, fairing slots, contact patch, pressure relief and hot discs.
+    const group = i < 56 ? 0 : i < 88 ? 1 : i < 122 ? 2 : i < 152 ? 3 : 4;
+    const side = (i & 1) ? -1 : 1;
+    const x = group === 0 ? .213 : group === 1 ? .235 : group === 2 ? .048 : group === 3 ? .205 : .1;
+    const y = group === 0 ? .88 : group === 1 ? .57 : group === 2 ? .055 : group === 3 ? .53 : WHEEL_RADIUS;
+    const z = group === 0 ? .98 : group === 1 ? -.27 : group === 4 && (i & 2) ? FRONT_AXLE_Z : REAR_AXLE_Z;
+    const a = (i * .754877 + .27) % 1, b = (i * .569841 + .49) % 1;
+    const base = i * 4;
+    for (let j = 0; j < 4; j++) {
+      const k = (base + j) * 3;
+      centers[k] = side * x; centers[k+1] = y; centers[k+2] = z;
+      seeds[k] = group; seeds[k+1] = a; seeds[k+2] = b;
+      corners[(base+j)*2] = j & 1; corners[(base+j)*2+1] = j >> 1;
+    }
+    indices.set([base, base+1, base+2, base+2, base+1, base+3], i * 6);
+  }
+  geo.setAttribute('position', new T.BufferAttribute(centers, 3));
+  geo.setAttribute('aSeed', new T.BufferAttribute(seeds, 3));
+  geo.setAttribute('uv', new T.BufferAttribute(corners, 2));
+  geo.setIndex(new T.BufferAttribute(indices, 1));
+  const mat = createBurnFXMaterial(u, `
+flat in vec4 vSpark;
+vec4 burn(){
+  float t=vUv.y, tongue=vSpark.y;
+  float curl=.33*tongue*sin(6.*t+vSpark.z*16.);
+  float x=abs(vUv.x*2.-1.+curl*t);
+  float w=.94-.78*t;
+  float mask=(1.-smoothstep(.08,w,x))*smoothstep(0.,.14,t)*(1.-smoothstep(.68,1.,t));
+  vec3 col=mix(gold,mix(flame,cherry,t),clamp(vSpark.z+.53*t-.34*vSpark.w,0.,1.));
+  return vec4(col,mask*vSpark.x*(.88-.24*tongue));
+}`, `
+in vec3 aSeed;
+flat out vec4 vSpark;
+void main(){
+  vUv=uv;
+  float kind=aSeed.x, a=aSeed.y, b=aSeed.z, side=sign(position.x);
+  float pressure=step(2.5,kind), blast=pressure*uOverloadBrake;
+  float life=fract(a+uTime*(1.38+b*1.84+pressure*1.45));
+  float tongue=kind>3.5?0.:max(step(.70,b),pressure);
+  float fade=smoothstep(0.,.07,life)*(1.-smoothstep(.36,1.,life));
+  float phase=life*8.+a*25.;
+  float spread=kind<.5?.52:kind<1.5?.78:kind<2.5?.34:kind<3.5?1.62:1.1;
+  vec3 dir=vec3(side*spread*(.42+b),.28+a*.95,1.8+b*1.75);
+  if(kind<.5)dir.y+=.66;
+  if(kind>1.5 && kind<2.5)dir.y*=.38;
+  if(pressure>.5)dir.z*=.47;
+  vec3 p=position+dir*life;
+  p.x+=.13*life*sin(phase);
+  p.y+=life*(.12*cos(phase)-.22*life);
+  float width=mix(.009+.009*b,.048+.045*a,tongue);
+  float len=mix(.08+.16*a,.34+.3*b,tongue)*(1.+.58*blast);
+  vec4 viewPos=modelViewMatrix*vec4(p,1.);
+  vec2 along=(modelViewMatrix*vec4(dir,0.)).xy;
+  along/=max(.12,length(along));
+  viewPos.xy+=(along*(uv.y-.5)*len+vec2(-along.y,along.x)*(uv.x*2.-1.)*width)*(.58+.42*fade);
+  vSpark=vec4(uOverload*fade*mix(1.,blast,pressure),tongue,life,a);
+  gl_Position=projectionMatrix*viewPos;
+}`);
+  const mesh = new T.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 6;
+  return mesh;
+}
+
 // Curved windshield glass surface (fxBody).
 function createWindshieldGeometry() {
   const cols = 14, rows = 8;
@@ -652,7 +725,7 @@ export function createPelicanBike(scene, fxScene, u) {
 
   const matTire = cel({ color: '#1a2832', id: 0.12, spec: 0.12, rimColor: '#4c6d79', rimStrength: 0.45 });
   const matRim = cel({ color: '#2b3d47', id: 0.24, finish: 2, spec: 0.55 });
-  const matRotor = cel({ color: '#83949f', id: 0.24, finish: 2, spec: 0.8 });
+  const matRotor = cel({ color: '#83949f', emission: '#ff380e', id: 0.24, finish: 2, spec: 0.8 });
   const matGold = cel({ color: '#e5b864', id: 0.31, spec: 0.85, specColor: '#fff5d6', rimColor: '#c9a66b', rimStrength: 0.55 });
   const matCarbon = cel({ color: '#24353c', id: 0.45, finish: 1, spec: 0.32, rimColor: '#5c828a' });
   const matEngine = cel({ color: '#455760', id: 0.45, finish: 2, spec: 0.5 });
@@ -1706,6 +1779,7 @@ export function createPelicanBike(scene, fxScene, u) {
   groundQuadGeo.rotateX(-Math.PI * 0.5);
 
   const matUnderglowPool = createGroundPoolFXMaterial(u, { color: '#24ffda', intensity: 0.55, falloff: 3.4, softSpan: 0.035 });
+  const emberPool = new T.Color(2.7, .145, .014);
   const jadePool = matUnderglowPool.uniforms.uColor.value.clone();
   const violetPool = new T.Color('#a343ff'), cyanPool = new T.Color('#13dfff');
   const underglowPool = new T.Mesh(groundQuadGeo, matUnderglowPool);
@@ -1713,6 +1787,21 @@ export function createPelicanBike(scene, fxScene, u) {
   underglowPool.scale.set(1.85, 1, 2.75);
   underglowPool.renderOrder = 1;
   fxGround.add(underglowPool);
+
+  const scorch = new T.Mesh(groundQuadGeo, createBurnFXMaterial(u, `
+vec4 burn(){
+  float t=1.-vUv.y, x=vUv.x*2.-1.;
+  float slip=sin(29.*t-23.*uTime+5.*x)+.43*cos(53.*t-31.*uTime);
+  float d=abs(x+.06*t*slip);
+  float track=abs(d-(.11+t*.37+.045*slip));
+  float core=exp(-track*20.);
+  float tongues=.5+.5*sin(24.*x+slip+12.*t);
+  float plume=(1.-smoothstep(.03,.24+.28*t+.12*tongues,track))*(.16+.36*tongues);
+  float ends=smoothstep(0.,.036,t)*(1.-smoothstep(.18,1.,t));
+  return vec4(mix(cherry,gold,core*.78),uOverload*ends*(core*.66+plume));
+}`));
+  scorch.renderOrder = 2;
+  fxGround.add(scorch);
 
   const matRoadHeadSpot = createGroundPoolFXMaterial(u, { color: '#d8fff6', intensity: 0, falloff: 3.1, softSpan: 0.07 });
   const roadHeadSpot = new T.Mesh(groundQuadGeo, matRoadHeadSpot);
@@ -1762,9 +1851,40 @@ export function createPelicanBike(scene, fxScene, u) {
     const mesh = new T.Mesh(flameGeo, mat);
     mesh.renderOrder = 4;
     mesh.frustumCulled = false;
-    fxBody.add(mesh);
-    return { mesh, mat, nozzleMount: entry.nozzleMount, canGroup: entry.canGroup, side: entry.side };
+    const burner = new T.Mesh(flameGeo, createAfterburnerFXMaterial(u, idx * Math.PI));
+    burner.renderOrder = 4;
+    burner.frustumCulled = false;
+    fxBody.add(mesh, burner);
+    return { mesh, mat, burner, nozzleMount: entry.nozzleMount, canGroup: entry.canGroup, side: entry.side };
   });
+
+  const embers = createBurnParticles(u);
+  const cyclone = new T.Mesh(createBeamConeGeometry(.27, 1.14, -1.65, 72), createBurnFXMaterial(u, `
+vec4 burn(){
+  float t=vUv.y, a=vUv.x*6.2831853;
+  float turn=3.*a-13.*t+uTime*9.;
+  float spiral=.5+.5*sin(turn+.42*sin(5.*a+14.*t-uTime*13.));
+  float lip=abs(t-.62-.073*sin(turn));
+  float arc=exp(-lip*48.);
+  float heat=smoothstep(.1,.4,t)*(1.-smoothstep(.57,1.,t));
+  float veil=.024+.21*smoothstep(.80,1.,spiral)+.33*arc;
+  return vec4(mix(cherry,flame,spiral*arc),uOverload*heat*veil*(.65+.35*uOverloadExtreme));
+}`));
+  cyclone.position.set(0, .9, .62);
+  cyclone.renderOrder = 5;
+  const shock = new T.Mesh(new T.PlaneGeometry(2, 2), createBurnFXMaterial(u, `
+vec4 burn(){
+  vec2 p=vUv*2.-1.;
+  float d=abs(length(p)-.8);
+  float wave=exp(-d*21.)+.47*exp(-abs(d-.086)*68.);
+  float redA=wave*uOverloadPulse*.84;
+  float airA=wave*uOverloadThrustPulse*.58;
+  vec3 redCol=mix(flame,gold,exp(-d*90.));
+  vec3 airCol=mix(vec3(.52,1.65,2.2),vec3(2.4,2.8,3.),exp(-d*80.));
+  return vec4(redA>=airA?redCol:airCol,max(redA,airA));
+}`));
+  shock.renderOrder = 6;
+  fxBody.add(cyclone, shock, embers);
 
   // An open, rear-facing shell. Its compression lip follows the roll of the fairing.
   const vaporMaterial = raw(precision + `
@@ -1778,7 +1898,7 @@ void main(){
   gl_Position=projectionMatrix*p;
 }`, precision + fxDepth + `
 in vec2 vUv;in vec3 vEye,vNormal;
-uniform float uTime,uOverdrive,uOverdrivePulse;
+uniform float uTime,uOverdrive,uOverdrivePulse,uOverload;
 out vec4 result;
 void main(){
   float t=vUv.y,angle=vUv.x*6.2831853;
@@ -1794,7 +1914,7 @@ void main(){
   float a=fade*flicker*mist*(.045+.17*fres*fres+.33*crest)*(.56+.44*ripple);
   vec3 tint=mix(vec3(.29,1.24,1.62),vec3(.92,.65,1.55),.5+.48*sin(angle*3.+swirl));
   tint+=crest*vec3(.58,.74,.62)+uOverdrivePulse*vec3(1.25,.84,.14);
-  result=vec4(tint,min(.68,a)*softVisibility(.16));
+  result=vec4(clamp(tint,0.,12.),min(.68,a)*(1.-uOverload)*softVisibility(.16));
 }`, u, { transparent:true, depthWrite:false, depthTest:false, blending:T.AdditiveBlending,
     side:T.DoubleSide, forceSinglePass:true });
   const vapor = new T.Mesh(createBeamConeGeometry(.18, 1.18, -1.75, 72), vaporMaterial);
@@ -1905,17 +2025,18 @@ void main(){
   gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
 }`, precision + fxDepth + `
 in vec2 vUv;in float vPhase;
-uniform float uTime,uAirStrength,uOverdrive,uOverdrivePulse;
+uniform float uTime,uAirStrength,uOverdrive,uOverdrivePulse,uOverload;
 out vec4 result;
 void main(){
   if(uAirStrength<=.002) discard;
   float edge=sin(vUv.y*3.14159265);
-  float ends=smoothstep(0.,.14,vUv.x)*pow(clamp(1.-vUv.x,0.,1.),1.25);
-  float wave=.42+.58*pow(.5+.5*sin(vUv.x*10.-uTime*30.+vPhase),2.);
+  float ends=smoothstep(0.,.14,vUv.x)*pow(max(1.-vUv.x,1e-6),1.25);
+  float wave=.42+.58*pow(max(.5+.5*sin(vUv.x*10.-uTime*30.+vPhase),1e-6),2.);
   float a=edge*ends*wave*uAirStrength*.46*softVisibility(.10);
   if(a<=.001) discard;
   vec3 col=mix(vec3(.55,1.45,1.55),vec3(1.55,2.25,2.45),wave);
   col+=vec3(.03,.48,.96)*uOverdrive+vec3(1.6,.89,.12)*uOverdrivePulse;
+  col=mix(col,vec3(3.7,.18+.72*wave,.025),uOverload);
   result=vec4(clamp(col,0.,4.),clamp(a,0.,1.));
 }`, { ...u, uAirStrength: uniform(0) }, {
     transparent: true, depthWrite: false, depthTest: false, blending: T.AdditiveBlending, side: T.DoubleSide
@@ -1966,19 +2087,21 @@ void main(){
   gl_Position=projectionMatrix*eye;
 }`, precision + fxDepth + `
 in vec2 vUv;in float vHeat;flat in float vIon;
-uniform float uOverdrive,uOverdrivePulse;
+uniform float uOverdrive,uOverdrivePulse,uOverload;
 out vec4 result;
 void main(){
   if(vHeat<=.002) discard;
   float across=1.-vUv.y*vUv.y;
   float along=smoothstep(0.,.22,vUv.x)*(1.-smoothstep(.88,1.,vUv.x)*.35);
-  float core=pow(clamp(across,0.,1.),1.35)*along;
+  float core=pow(max(across,1e-6),1.35)*along;
   vec3 tailCol=vec3(2.9,.95,.14);
   vec3 hotCol=vec3(4.6,3.4,1.35);
   float plasma=smoothstep(20./130.,60./130.,uOverdrive);
   tailCol=mix(tailCol,mix(vec3(3.7,1.58,.26),vec3(.03,1.38,3.4),vIon),plasma);
   hotCol=mix(hotCol,mix(vec3(4.9,4.45,3.6),vec3(.64,3.6,5.2),vIon),plasma);
   hotCol+=uOverdrivePulse*vec3(1.6,1.4,.75);
+  hotCol=mix(hotCol,vec3(5.7,1.87,.24),uOverload);
+  tailCol=mix(tailCol,vec3(3.4,.16,.01),uOverload);
   vec3 col=mix(tailCol,hotCol,smoothstep(.25,.95,vUv.x)*across)*(.65+1.25*vHeat);
   float a=clamp(core*vHeat,0.,1.)*softVisibility(.06);
   if(a<=.001) discard;
@@ -2395,18 +2518,21 @@ void main(){
     pouchNormAttr.needsUpdate = true;
   }
 
-  // Update 6 translucent 3D aerodynamic airflow ribbons (>160 km/h) in-place.
+  // Update 6 translucent 3D aerodynamic airflow ribbons (>160 km/h or Overload airflow thrust) in-place.
   function updateAirflowStreaks(time, speedKmh, latSlip) {
-    const strength = smoothstep(158, 205, speedKmh);
+    const thrust = u.uOverloadThrust.value;
+    const thrustPulse = u.uOverloadThrustPulse.value;
+    const speedStr = smoothstep(158, 205, speedKmh);
+    const strength = Math.max(speedStr, clamp(thrust * .75 + thrustPulse * .55, 0, 1));
     const rush = smoothstep(160, 220, speedKmh);
     const phantom = smoothstep(310, 350, speedKmh);
-    matAirflow.uniforms.uAirStrength.value = strength * (1 + .26 * rush + .65 * phantom);
+    matAirflow.uniforms.uAirStrength.value = strength * (1 + .26 * rush + .65 * phantom) + thrustPulse * .55;
     airflowMesh.visible = strength > 0.003;
     if (!airflowMesh.visible) return;
 
     const headY = headGroup.position.y + 0.08;
     const headZ = headGroup.position.z + 0.04;
-    const ribbonLen = lerp(1.55, 2.75, strength) + .48 * rush + 1.42 * phantom;
+    const ribbonLen = lerp(1.55, 2.75, strength) + .48 * rush + 1.42 * phantom + thrust * 1.15 + thrustPulse * .95;
 
     for (let s = 0; s < STREAK_COUNT; s++) {
       const side = (s % 2 === 0) ? -1 : 1;
@@ -2450,7 +2576,7 @@ void main(){
     if (active && dt > 0) {
       const rate = lerp(22, 165, clamp((speedKmh - 18) / 202, 0, 1)) * clamp(surface, 0.2, 1);
       spraySpawnAcc = Math.min(spraySpawnAcc + rate * dt, 16);
-      const speedMps = speedKmh / 3.6;
+      const speedMps = Math.min(120, speedKmh / 3.6);
       while (spraySpawnAcc >= 1) {
         spraySpawnAcc -= 1;
         const idx = sprayCursor;
@@ -2517,7 +2643,7 @@ void main(){
     else if (speedKmh > 160) sparkMode = 'burst';
     else sparkMode = 'off';
 
-    const speedMps = speedKmh / 3.6;
+    const speedMps = Math.min(115, speedKmh / 3.6);
 
     if (sparkMode !== 'off' && dt > 0) {
       if (sparkMode === 'burst') {
@@ -2696,7 +2822,20 @@ void main(){
     const od = clamp((speedKmh - 220) / 130, 0, 1);
     const ion = smoothstep(220, 270, speedKmh);
     const vaporScale = smoothstep(260, 350, speedKmh);
-    vapor.visible = speedKmh > 260;
+    const burn = u.uOverload.value, pulseLeft = u.uOverloadPulse.value;
+    const thrust = u.uOverloadThrust.value, thrustPulse = u.uOverloadThrustPulse.value;
+    const lit = burn > .001;
+    const ringLeft = Math.max(pulseLeft, thrustPulse);
+    vapor.visible = !firstPerson && speedKmh > 260 && burn < .999;
+    cyclone.visible = embers.visible = lit && !firstPerson;
+    shock.visible = ringLeft > .001 && !firstPerson;
+    shock.position.set(0, .89, .94 + (1 - ringLeft) * (pulseLeft >= thrustPulse ? 1.15 : 1.45));
+    shock.scale.setScalar(.32 + (1 - ringLeft) * (pulseLeft >= thrustPulse ? 2.22 : 1.75));
+    matRotor.uniforms.uGlow.value = 3.6 * u.uOverloadBrake.value * burn;
+    scorch.visible = lit;
+    const trailLength = .9 + 2.9 * speedNorm + 1.55 * od;
+    scorch.scale.set(1.24, 1, trailLength);
+    scorch.position.set(0, .052, REAR_AXLE_Z + .5 * trailLength);
     const span = .86 + .46 * vaporScale + .026 * Math.sin(time * 23);
     vapor.scale.set(span, span, 1 + .33 * vaporScale);
     const turbo = smoothstep(155, 212, speedKmh);
@@ -2711,8 +2850,8 @@ void main(){
     const dayGroundAtten = lerp(1.0, 0.25, day);
     matNeonRim.uniforms.uGlow.value = (2.1 + 2.5 * speedNorm + 0.9 * turbo) * neonWave * nightBoost;
     matNeonChassis.uniforms.uGlow.value = (1.7 + 1.8 * speedNorm) * neonWave * nightBoost;
-    matUnderglowPool.uniforms.uIntensity.value = (0.34 + 0.34 * speedNorm + 0.24 * lamps) * neonWave * dayGroundAtten;
-    matUnderglowPool.uniforms.uColor.value.lerpColors(violetPool, cyanPool, .5 + .5 * Math.sin(time * 10)).lerp(jadePool, 1 - ion);
+    matUnderglowPool.uniforms.uIntensity.value = (0.34 + 0.34 * speedNorm + 0.24 * lamps) * neonWave * dayGroundAtten + burn * .46;
+    matUnderglowPool.uniforms.uColor.value.lerpColors(violetPool, cyanPool, .5 + .5 * Math.sin(time * 10)).lerp(jadePool, 1 - ion).lerp(emberPool, burn);
 
     // Taillight glows steady coral-red and rockets into intense HDR brake flare when braking!
     matTailLight.uniforms.uGlow.value = braking ? 7.8 : (2.1 + 1.1 * lamps + 0.6 * turbo);
@@ -2727,7 +2866,7 @@ void main(){
       .96 + .13 * Math.sin(time * 32) + .055 * Math.sin(time * 47), spool);
     // Keep the brightness pulse, but damp its axial travel at full boost (peak 3.26 m).
     const flameLen = (lerp(.18, .52, cruise) + spool * 1.14 + rush * 1.06 + .14 * ion + .34 * od)
-      * lerp(pulse, .96, .68 * od);
+      * lerp(pulse, .96, .68 * od) * (1 + thrustPulse * .34 + thrust * .14);
     const flameRad = lerp(.75, 1.46, turbo) + .24 * ion + .21 * od;
     const flameIntensity = (lerp(.28, .62, cruise) + .44 * spool + .68 * rush) * (1 + rush * (pulse - .96) * .63);
 
@@ -2739,7 +2878,15 @@ void main(){
       f.mesh.quaternion.copy(tmpNozzleQuat);
       f.mesh.scale.set(flameRad, flameRad, Math.max(0.08, flameLen));
       f.mat.uniforms.uTurbo.value = turbo;
-      f.mat.uniforms.uIntensity.value = flameIntensity;
+      f.mat.uniforms.uIntensity.value = flameIntensity * (1 - burn * .88);
+      f.burner.visible = lit;
+      if (lit) {
+        f.burner.position.copy(tmpNozzlePos);
+        f.burner.quaternion.copy(tmpNozzleQuat);
+        const radius = 1.55 + .55 * burn + .4 * pulseLeft;
+        const plume = 1.15 + 1.14 * speedNorm + .54 * od + .31 * pulseLeft;
+        f.burner.scale.set(radius, radius, plume * (1 - .47 * u.uOverloadBrake.value));
+      }
     }
   }
 
@@ -2794,7 +2941,7 @@ void main(){
 
   function update(dt, time, speedKmh, laneVelocity = 0, braking = false, weatherState = null, throttling = false) {
     const safeDt = Math.max(0, Number.isFinite(dt) ? dt : 0);
-    const safeSpeed = clamp(Number.isFinite(speedKmh) ? speedKmh : 0, 0, 350);
+    const safeSpeed = clamp(Number.isFinite(speedKmh) ? speedKmh : 0, 0, 1200);
     const safeLat = Number.isFinite(laneVelocity) ? laneVelocity : 0;
     const windVal = weatherState?.wind ?? 0.2;
     lastSpeed = safeSpeed;
@@ -2803,7 +2950,7 @@ void main(){
     if (safeDt > 0) {
       const omega = (safeSpeed / 3.6) / WHEEL_RADIUS;
       wheelSpinRad += omega * safeDt;
-      scarfWavePhase += (3.2 + safeSpeed * 0.145 + windVal * 5.2) * safeDt;
+      scarfWavePhase += (3.2 + Math.min(450, safeSpeed) * 0.145 + windVal * 5.2) * safeDt;
       smoothLaneVel = lerp(smoothLaneVel, safeLat, 1 - Math.exp(-safeDt * 11));
     } else {
       smoothLaneVel = safeLat;
@@ -2815,7 +2962,7 @@ void main(){
     tuck = smoothstep(80, 145, safeSpeed);
 
     // Torso pitches forward onto tank + subtle mechanical engine hum; tail feathers streamline back.
-    const engineBuzz = Math.sin(time * (28 + safeSpeed * 0.22)) * 0.003;
+    const engineBuzz = Math.sin(time * (28 + Math.min(400, safeSpeed) * 0.22)) * 0.003;
     torsoGroup.rotation.x = lerp(-0.31, -0.94, tuck) + engineBuzz;
     torsoGroup.position.y = lerp(0.83, 0.805, tuck);
     torsoGroup.position.z = lerp(0.24, 0.18, tuck);

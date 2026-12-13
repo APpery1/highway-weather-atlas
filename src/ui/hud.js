@@ -1,7 +1,7 @@
 import { weatherKeys, weatherPresets } from '../config/weather.js';
 import { LANE_COUNT } from '../world/trackMath.js';
 
-const SWATCHES = ['#7496a7', '#83bbab', '#8395c5', '#ddb675', '#c5dfe3', '#bdad8b'];
+const SWATCHES = ['#a993fc', '#00e5a0', '#5471cd', '#ffd426', '#b6ecff', '#bbaba2'];
 
 function isTouchDevice() {
   return typeof window !== 'undefined' &&
@@ -99,16 +99,23 @@ export function createHUD(actions) {
   const scoreEl = $('score');
   const bestEl = $('bestScore');
   const overdriveEl = $('overdrive');
+  const odHint = $('odHint'), touchOverload = $('touchOverload');
+  const overloadBanner = $('overloadBanner'), overloadLabel = $('overloadLabel');
+  const overloadChain = $('overloadChain'), overloadTime = $('overloadTime');
+  const overloadFuse = $('overloadFuse'), overloadBonus = $('overloadBonus');
   const fpsEl = $('fps');
   const simStatusEl = $('simStatus');
   const shotNumberEl = $('shotNumber');
   const cameraLabelEl = $('cameraLabel');
   const pauseModal = $('pauseModal');
-  const modeOptions = pauseModal.querySelectorAll('[data-mode]');
+  const startScreen = $('startScreen');
+  const guideModal = $('guideModal');
+  const modeOptions = document.querySelectorAll('[data-mode]');
   const cameraOptions = pauseModal.querySelectorAll('[data-camera]');
   const pauseMute = $('pauseMute');
   const pauseRadio = $('pauseRadio');
   const pauseFullscreen = $('pauseFullscreen');
+  const pauseRestart = $('pauseRestart');
 
   // Mobile compact top bar & collapsible weather drawer controls
   const drawerToggleBtn = $('drawerToggle');
@@ -126,6 +133,7 @@ export function createHUD(actions) {
   const touchThrottleBtn = $('touchThrottle');
   const rotateEnterLandscapeBtn = $('rotateEnterLandscape');
   const rotateDismissBtn = $('rotateDismiss');
+  const touchPortrait = window.matchMedia('(hover: none) and (pointer: coarse) and (orientation: portrait)');
   const settlementOverlay = $('settlementOverlay');
   const settleNewBest = $('settleNewBest');
   const settleScoreEl = $('settleScore');
@@ -143,6 +151,7 @@ export function createHUD(actions) {
   const settleRestartBtn = $('settleRestart');
   const settleCasualBtn = $('settleCasual');
 
+  let titleOpen = true;
   let drawerOpen = false;
   let isCrashing = false;
   let isChallengeGameOver = false;
@@ -209,6 +218,7 @@ export function createHUD(actions) {
     }
   }
 
+  on(touchPortrait, 'change', actions.onRotateChange);
   on(rotateEnterLandscapeBtn, 'click', () => {
     gesture();
     enterLandscapeFullscreen();
@@ -216,6 +226,7 @@ export function createHUD(actions) {
   on(rotateDismissBtn, 'click', () => {
     gesture();
     document.body.classList.add('portrait-dismissed');
+    actions.onRotateChange();
   });
   on(settleRestartBtn, 'click', () => {
     gesture();
@@ -244,9 +255,32 @@ export function createHUD(actions) {
     for (let i = 0; i < clearHooks.length; i++) clearHooks[i]();
   }
 
+  function setTitleOpen(open, instant) {
+    titleOpen = open;
+    document.body.classList.toggle('title-active', open);
+    document.body.classList.toggle('launching', !open && !instant);
+    startScreen.inert = !open;
+    startScreen.hidden = !open && instant;
+    startScreen.classList.toggle('leaving', !open && !instant);
+    if (open) startScreen.scrollTop = 0;
+  }
+
+  function setGuideOpen(open) {
+    if (open === guideModal.open) return;
+    if (open) {
+      if (pauseModal.open) actions.setPauseMenuOpen(false);
+      guideModal.showModal();
+      guideModal.scrollTop = 0;
+    } else guideModal.close();
+  }
+
   function setPauseMenuOpen(open) {
     if (open === pauseModal.open) return;
     if (open) {
+      $('pauseTitle').textContent = titleOpen ? '系统设置' : '暂停 · 系统设置';
+      $('resumeLabel').textContent = titleOpen ? '返回标题' : '继续游戏';
+      pauseRestart.hidden = titleOpen;
+      pauseRestart.disabled = titleOpen;
       pauseModal.showModal();
       pauseModal.scrollTop = 0;
     } else pauseModal.close();
@@ -257,6 +291,11 @@ export function createHUD(actions) {
     actions.setPauseMenuOpen(!pauseModal.open);
   }
 
+  setTitleOpen(true, true);
+  on($('startGame'), 'click', e => actions.startGame(e.isTrusted));
+  on($('openSettings'), 'click', toggleMenu);
+  on($('openGuide'), 'click', () => setGuideOpen(true));
+  on($('closeGuide'), 'click', () => setGuideOpen(false));
   on($('menu'), 'click', toggleMenu);
   on($('mobileMenu'), 'click', toggleMenu);
   on($('resume'), 'click', toggleMenu);
@@ -269,7 +308,8 @@ export function createHUD(actions) {
   on(pauseMute, 'click', actions.toggleMute);
   on(pauseRadio, 'click', actions.toggleRadio);
   on(pauseFullscreen, 'click', () => { gesture(); toggleFullscreen(); });
-  on($('pauseRestart'), 'click', () => {
+  on(pauseRestart, 'click', () => {
+    if (titleOpen) return;
     gesture();
     actions.resetRun();
     actions.setPauseMenuOpen(false);
@@ -323,8 +363,8 @@ export function createHUD(actions) {
   // Prevent long-press browser context menu on touch controls
   on(touchControls, 'contextmenu', e => e.preventDefault());
 
-  // Independent multi-touch steer pad buttons (per-button setPointerCapture)
-  function bindSteerPad(el, dir) {
+  // One activation per press; capture independently of held pedals.
+  function bindPress(el, activate) {
     if (!el) return;
     const pointers = new Set();
     const release = id => {
@@ -341,7 +381,7 @@ export function createHUD(actions) {
       try { el.setPointerCapture(e.pointerId); } catch {}
       pointers.add(e.pointerId);
       el.classList.add('active');
-      actions.steer(dir);
+      activate();
     });
     on(el, 'pointerup', e => release(e.pointerId));
     on(el, 'pointercancel', e => release(e.pointerId));
@@ -377,8 +417,12 @@ export function createHUD(actions) {
     clearHooks.push(() => release());
   }
 
-  bindSteerPad(touchLeftBtn, -1);
-  bindSteerPad(touchRightBtn, 1);
+  bindPress(touchLeftBtn, () => actions.steer(-1));
+  bindPress(touchRightBtn, () => actions.steer(1));
+  bindPress(touchOverload, actions.triggerOverload);
+  on(touchOverload, 'click', e => {
+    if (e.detail === 0) actions.triggerOverload(); // Keyboard / assistive activation, not the pointer click.
+  });
   bindPedal(touchBrakeBtn, active => { touchBrake = active; });
   bindPedal(touchThrottleBtn, active => { touchThrottle = active; });
 
@@ -413,11 +457,26 @@ export function createHUD(actions) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Escape' || e.code === 'Escape') {
       e.preventDefault();
-      if (!e.repeat) toggleMenu();
+      if (e.repeat) return;
+      if (guideModal.open) setGuideOpen(false);
+      else if (pauseModal.open || !titleOpen) toggleMenu();
+      return;
+    }
+    if (guideModal.open) return;
+    if (e.code === 'Space' && (titleOpen || pauseModal.open)) {
+      if (!document.activeElement?.matches('button')) e.preventDefault();
+      return;
+    }
+    if (titleOpen) {
+      // Enter activates a focused control natively, including the 2D link.
+      if (!pauseModal.open && e.key === 'Enter' && !e.repeat && !document.activeElement?.matches('button, a')) {
+        e.preventDefault();
+        actions.startGame(e.isTrusted);
+      } else if (/^(Key[WASDVLMRNBF]|Digit[1-6]|Arrow\w+)$/.test(e.code)) e.preventDefault();
       return;
     }
     if (pauseModal.open) {
-      if (/^(Key[WASD]|Arrow\w+|Space)$/.test(e.code)) e.preventDefault();
+      if (/^(Key[WASD]|Arrow\w+)$/.test(e.code)) e.preventDefault();
       return;
     }
     if (isChallengeGameOver || isSettlementOpen) {
@@ -441,6 +500,7 @@ export function createHUD(actions) {
     if (e.code === 'KeyA' || e.code === 'ArrowLeft') actions.steer(-1);
     else if (e.code === 'KeyD' || e.code === 'ArrowRight') actions.steer(1);
     else if (/^Digit[1-6]$/.test(e.code)) actions.setWeather(weatherKeys[Number(e.code.slice(-1)) - 1]);
+    else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') actions.triggerOverload();
     else if (e.code === 'KeyV') actions.cycleCamera();
     else if (e.code === 'KeyL') actions.triggerLightning();
     else if (e.code === 'KeyF' && !e.shiftKey) toggleFullscreen();
@@ -513,8 +573,43 @@ export function createHUD(actions) {
       drawerToggleBtn.style.setProperty('--swatch', SWATCHES[weatherIdx] || SWATCHES[0]);
     }
 
+    if (titleOpen) {
+      settlementOverlay.hidden = eventBar.hidden = overloadBanner.hidden = true;
+      touchOverload.disabled = true;
+      return;
+    }
+
     const roundedSpeed = Math.round(vm.speed);
-    const od = vm.speed > 220;
+    const active = vm.overloadTimer > 0;
+    const inferno = active && !!vm.overloadExtreme;
+    const thrusting = active && !inferno;
+    const ready = vm.overdriveStacks > 0 && !isCrashing && !over;
+    const od = vm.speed > 220 && !inferno;
+    const maxSpeed = Math.max(vm.currentMaxSpeed, Math.ceil(vm.speed));
+    instruments.classList.toggle('burning', inferno);
+    instruments.classList.toggle('thrusting', thrusting);
+    instruments.classList.toggle('charged', ready);
+    instruments.classList.toggle('four-digit', roundedSpeed >= 1000);
+    touchOverload.disabled = !ready || vm.paused;
+    touchOverload.classList.toggle('burning', inferno);
+    touchOverload.classList.toggle('thrusting', thrusting);
+    overloadBanner.hidden = !active;
+    if (active) {
+      const seconds = (Math.ceil(vm.overloadTimer * 10 - 1e-8) / 10).toFixed(1) + 's';
+      const fuse = `scaleX(${Math.min(1, Math.max(0, vm.overloadTimer / (vm.overloadDuration || 2)))})`;
+      overloadBanner.classList.toggle('extreme', inferno);
+      overloadBanner.classList.toggle('thrusting', thrusting);
+      overloadBanner.classList.toggle('venting', vm.overloadBraking);
+      overloadLabel.textContent = inferno ? '极限超载' : vm.overloadBraking ? '超载急刹' : '超载推进';
+      overloadChain.textContent = `CHAIN ×${vm.overloadChain}`;
+      overloadTime.textContent = seconds;
+      overloadBonus.hidden = vm.scoreMultiplier !== 2;
+      overloadFuse.style.transform = fuse;
+      instruments.style.setProperty('--fuse', fuse);
+      odHint.textContent = 'OL ' + seconds;
+    } else {
+      odHint.textContent = ready ? (isTouchDevice() || window.innerWidth <= 900 ? '超载就绪' : '[SHIFT] 超载') : 'OD';
+    }
     instruments.classList.toggle('cap-armed', vm.isAtCurrentCap);
     raceStats.hidden = !isChallenge;
     overdriveEl.textContent = `×${vm.overdriveStacks}/13 · ${vm.currentMaxSpeed}`;
@@ -524,9 +619,9 @@ export function createHUD(actions) {
     }
     if (speedInput) {
       speedInput.disabled = isCrashing || isChallengeGameOver;
-      speedInput.max = String(vm.currentMaxSpeed);
+      speedInput.max = String(maxSpeed);
       speedInput.value = String(roundedSpeed);
-      speedInput.style.setProperty('--fill', `${100 * roundedSpeed / vm.currentMaxSpeed}%`);
+      speedInput.style.setProperty('--fill', `${100 * roundedSpeed / maxSpeed}%`);
     }
     if (speedValue) {
       speedValue.textContent = String(roundedSpeed).padStart(3, '0');
@@ -534,9 +629,9 @@ export function createHUD(actions) {
       speedValue.classList.toggle('overdrive', od);
     }
     if (gearBadge) {
-      gearBadge.textContent = od ? 'OD' : `G${vm.gear || 1}`;
-      gearBadge.classList.toggle('fast', vm.speed > 160 && !od);
-      gearBadge.classList.toggle('overdrive', od);
+      gearBadge.textContent = active ? 'OL' : od ? 'OD' : `G${vm.gear || 1}`;
+      gearBadge.classList.toggle('fast', vm.speed > 160 && !od && !active);
+      gearBadge.classList.toggle('overdrive', od && !active);
     }
 
     if (nearMissEl) nearMissEl.textContent = String(vm.nearMissCount);
@@ -615,6 +710,7 @@ export function createHUD(actions) {
   }
 
   function dispose() {
+    setGuideOpen(false);
     setPauseMenuOpen(false);
     if (settlementOverlay) settlementOverlay.hidden = true;
     clearInputs();
@@ -625,10 +721,14 @@ export function createHUD(actions) {
     sync,
     getInputs,
     clearInputs,
+    setTitleOpen,
+    setGuideOpen,
+    isGuideOpen: () => guideModal.open,
     setPauseMenuOpen,
     isPauseMenuOpen: () => pauseModal.open,
     setDrawerOpen,
     isDrawerOpen,
+    shouldPromptRotation: () => touchPortrait.matches && !document.body.classList.contains('portrait-dismissed'),
     isFullscreen,
     toggleFullscreen,
     dispose

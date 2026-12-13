@@ -333,17 +333,18 @@ export function createTrafficSystem(scene,fxScene,u){
     v.active=v.car.visible=v.spot.visible=false;active--;
   }
 
-  // A wall in ANY ±28 m window also exists in a 56 m interval starting
-  // at its rearmost car. Check every such start containing the new reservation.
+  // Share one speed-dependent reservation window across planning, movement and spawning.
+  let wallSpan=SPAN;
+  // Test each possible rearmost car in a window containing the new reservation.
   function wouldWall(s,mask){
     for(let i=-1;i<slots.length;i++){
       if(i>=0&&!slots[i].active)continue;
       const start=i<0?s:slots[i].s;
-      if(start>s||s-start>SPAN)continue;
+      if(start>s||s-start>wallSpan)continue;
       let lanes=mask;
       for(let j=0;j<slots.length;j++){
         const b=slots[j];
-        if(b.active&&b.s>=start&&b.s-start<=SPAN)lanes|=b.mask;
+        if(b.active&&b.s>=start&&b.s-start<=wallSpan)lanes|=b.mask;
       }
       if(lanes===ALL)return true;
     }
@@ -366,7 +367,7 @@ export function createTrafficSystem(scene,fxScene,u){
   function reset(mode='casual',s=0){
     if(mode!=='casual'&&mode!=='challenge')throw new RangeError('Invalid mode');
     for(let i=0;i<slots.length;i++)if(slots[i].active)release(slots[i]);
-    rules=modes[mode];avoidances=steady=0;seed=83617;
+    wallSpan=SPAN;rules=modes[mode];avoidances=steady=0;seed=83617;
     if(rules===modes.casual){
       place(s+26,2,83,0);place(s+53,0,139,2);
       place(s+83,0,89,1);place(s+130,3,70,3);
@@ -385,7 +386,7 @@ export function createTrafficSystem(scene,fxScene,u){
     const behind=speed>kmh+8&&random()<.75;
     for(let i=0;i<(dense?24:12);i++){
       const lane=band===4?Math.floor(random()*2):dense&&band===0&&i<2?2+Math.floor(random()*2):Math.floor(random()*LANE_COUNT);
-      const s=playerS+(behind?-71+random()*12:177+extension+random()*(dense?58:147));
+      const s=playerS+(behind?-71+random()*12:177+extension+random()*Math.min(dense?58:147,465-177-extension));
       const bit=1<<lane;
       if(wouldWall(s,bit))continue;
       let safe=true;
@@ -409,7 +410,7 @@ export function createTrafficSystem(scene,fxScene,u){
       let victim=null;
       for(let i=0;i<slots.length;i++){
         const b=slots[i];
-        if(!b.active||(active<rules.max&&Math.abs(b.s-s)>SPAN))continue;
+        if(!b.active||(active<rules.max&&Math.abs(b.s-s)>wallSpan))continue;
         if(!victim||Math.abs(b.s-playerS)>Math.abs(victim.s-playerS))victim=b;
       }
       release(victim);
@@ -441,7 +442,8 @@ export function createTrafficSystem(scene,fxScene,u){
     if(v.state==='signaling'){
       v.clock+=dt;
       if(v.clock+1e-9>=v.noticeTime){
-        const playerBeside=Math.abs(v.s-playerS)<7.5&&Math.abs(playerLane-v.targetLane)<.65;
+        const clearance=Math.max(7.5,Math.max(0,kmh/3.6-v.v)*.45);
+        const playerBeside=v.s>playerS-7.5&&v.s<playerS+clearance&&Math.abs(playerLane-v.targetLane)<.65;
         if(playerBeside||!clearSide(v,v.targetLane,false)){finish(v,v.from);return;}
         v.state='evading';v.clock=0;avoidances++;
       }
@@ -510,7 +512,7 @@ export function createTrafficSystem(scene,fxScene,u){
   function move(v,i,dt){
     let desired=v.cruise,limit=Infinity,lanes=v.mask,wall=false;
     // Front cars have moved already. Scan nearest first (in pre-step order).
-    // A faster rear car must not close the last 56 m separating all four lanes,
+    // A faster rear car must not close the protected interval separating all four lanes,
     // even if nobody has just spawned or changed lanes. Include both reservations.
     for(let j=i-1;j>=0;j--){
       const b=order[j],gap=b.prevS-v.prevS;
@@ -522,8 +524,8 @@ export function createTrafficSystem(scene,fxScene,u){
       lanes|=b.mask;
       if(lanes===ALL)wall=true;
       if(wall){
-        limit=Math.min(limit,b.s-SPAN-.001);
-        desired=Math.min(desired,b.v+Math.max(0,gap-SPAN-1)/LOOK);
+        if(gap>=wallSpan)limit=Math.min(limit,b.s-wallSpan-.001);
+        desired=Math.min(desired,Math.max(0,b.v+(gap-wallSpan-1)/LOOK));
       }
     }
     let maxDecel=11,suddenActive=false;
@@ -545,6 +547,7 @@ export function createTrafficSystem(scene,fxScene,u){
   function step(dt,playerS,playerLane,kmh){
     if(Math.abs(kmh-lastSpeed)<.05&&Math.abs(playerLane-lastLane)<.001)steady+=dt;else steady=0;
     lastSpeed=kmh;lastLane=playerLane;
+    wallSpan=SPAN+T.MathUtils.clamp((kmh-350)*.16,0,64);
     let n=0;
     // Stable slot priority for reservations, stable longitudinal priority for integration.
     for(let i=0;i<slots.length;i++){
@@ -555,11 +558,12 @@ export function createTrafficSystem(scene,fxScene,u){
       while(j>0&&order[j-1].s<v.s){order[j]=order[j-1];j--;}
       order[j]=v;
     }
-    // Keep at least 177..285 m of approach, plus the same headroom for faster traffic.
-    const extension=108*T.MathUtils.clamp((kmh-220)/130,0,1);
+    // Grow the approach out to 417..465 m, still inside the shortest visible deck.
+    const extension=108*T.MathUtils.clamp((kmh-220)/130,0,1)+T.MathUtils.clamp((kmh-350)*.4,0,132);
+    const far=playerS+Math.min(465,360+extension);
     for(let i=0;i<n;i++){
       const v=order[i];move(v,i,dt);
-      if(v.s<playerS-75||v.s>playerS+360+extension)release(v);
+      if(v.s<playerS-75||v.s>far)release(v);
     }
     spawnIn-=dt;
     if(spawnIn<=0&&active<rules.max){spawn(playerS,kmh,extension);spawnIn=nextInterval();}

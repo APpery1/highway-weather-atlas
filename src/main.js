@@ -15,7 +15,8 @@ import { createSoundEngine } from './audio/soundEngine.js';
 import { createHUD, isFullscreen, toggleFullscreen } from './ui/hud.js';
 
 const $ = id => document.getElementById(id);
-const debug = new URLSearchParams(location.search).get('debug') === '1';
+const isLocalHost = /^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)$/.test(location.hostname) || location.protocol === 'file:';
+const debug = isLocalHost && new URLSearchParams(location.search).get('debug') === '1';
 const abort = new AbortController();
 const on = (el, name, fn) => el.addEventListener(name, fn, { signal: abort.signal });
 let consoleErrors = 0, pageErrors = 0, webglErrors = 0;
@@ -30,6 +31,13 @@ const BASE_MAX_SPEED = 220;
 const OVERDRIVE_STEP_KMH = 10;
 const OVERDRIVE_ACCEL_STEP = .05;
 const MAX_OVERDRIVE_STACKS = 13;
+const OVERLOAD_SECONDS = 2;
+const OVERLOAD_ACCEL_MULT = 1.4;
+const OVERLOAD_INFERNO_KMH = 400;
+const SPEED_SAFETY_LIMIT = 1200;
+const TITLE_SPEED = 72;
+const TITLE_DURATION = .55;
+const COCKPIT_ENTRY = .16;
 
 function boot() {
   const canvas = $('observatory');
@@ -43,6 +51,7 @@ function boot() {
   const bike = createPelicanBike(scene, fx, u);
   const traffic = createTrafficSystem(scene, fx, u), explosion = createExplosionSystem(scene, fx, u);
   const sound = createSoundEngine();
+  sound.setPaused(true);
 
   const shots = [
     { eye: [.95, 2.05, 5.15], focus: [-.08, 1.32, -8.5], fov: 48, maxFov: 66, odFov: 75, drop: .22, label: '追尾纵深' },
@@ -53,7 +62,9 @@ function boot() {
   const themeNames = { open: '观景高架', cableBridge: '云江斜拉桥', barrier: '弧形声屏障' };
 
   const painterly = false;
-  let preset = 0, speed = 90, paused = false, tabHidden = false, time = 0, yaw = 0, pitch = 0, fps = 0;
+  let titleOpen = true, titleTransition = 1, titleRemaining = 0, runOriginS = 0;
+  let rotateBlocked = false;
+  let preset = 0, speed = TITLE_SPEED, paused = false, tabHidden = false, time = 0, yaw = 0, pitch = 0, fps = 0;
   let distanceS = 0, lane = 1, targetLane = 1, laneVelocity = 0, lean = 0, steer = 0, braking = false, throttling = false, shotSide = 1;
   let previousS = distanceS, previousLane = lane, previousLean = lean, previousSteer = steer;
   let jointTime = -Infinity;
@@ -64,6 +75,7 @@ function boot() {
   let cruiseScore = 0, dodgeScore = 0, nearMissScore = 0, runPeakSpeed = speed, runPeakOverdrive = 0;
   let extremeDodgeCount = 0, lastDodgeGrade = '';
   let overdriveStacks = 0, overdrivePulse = 0, currentMaxSpeed = BASE_MAX_SPEED, accelMultiplier = 1;
+  let overloadTimer = 0, overloadChain = 0, overloadBrake = false, overloadInferno = false;
   let eventGrade = '', fovRelease = 0;
   const pendingDodge = { serial: 0, ttc: 0, gap: 0, wasAtCap: false, speedAtStart: 0, expiresAt: 0 };
   let eventText = '', eventUntil = 0, flashLevel = 0;
@@ -74,12 +86,15 @@ function boot() {
   const track = sampleLane(distanceS, lane), view = sampleLane(distanceS, lane);
   const origin = u.uOriginOffset.value, delta = new T.Vector3(), focus = new T.Vector3();
 
+  const titleEye = new T.Vector3(), titleAim = new T.Vector3();
+
   // Preallocated view/audio state containers for zero per-frame allocations
   const audioFrame = {
     speedKmh: speed,
     distanceS,
     throttle: false,
     braking: false,
+    overload: 0, overloadThrust: 0, overloadExtreme: false, overloadBraking: false,
     crashing: false,
     sectionTheme: track.zone,
     weather: s,
@@ -110,6 +125,7 @@ function boot() {
     peakSpeed: runPeakSpeed, peakOverdrive: runPeakOverdrive,
     extremeDodgeCount,
     overdriveStacks, currentMaxSpeed, isAtCurrentCap: false, eventGrade,
+    overloadTimer, overloadDuration: OVERLOAD_SECONDS, overloadChain, overloadExtreme: false, overloadBraking: false, scoreMultiplier: 1,
     eventText,
     eventActive: false,
     fps,
@@ -125,6 +141,11 @@ function boot() {
     audioFrame.distanceS = distanceS;
     audioFrame.throttle = throttling;
     audioFrame.braking = braking;
+    const inferno = isOverloadExtreme();
+    audioFrame.overload = inferno ? 1 : 0;
+    audioFrame.overloadThrust = overloadTimer > 0 && !inferno ? 1 : 0;
+    audioFrame.overloadExtreme = inferno;
+    audioFrame.overloadBraking = overloadBrake;
     audioFrame.crashing = crashing || challengeGameOver;
     audioFrame.sectionTheme = track.zone;
     audioFrame.weather = s;
@@ -136,15 +157,85 @@ function boot() {
   function isAtCurrentCap() {
     return !crashing && !challengeGameOver && speed >= currentMaxSpeed - 1;
   }
+  function isOverloadExtreme() {
+    return overloadTimer > 0 && !crashing && !challengeGameOver && speed >= OVERLOAD_INFERNO_KMH - .5;
+  }
+  function scoreMultiplier() { return gameMode === 'challenge' && isOverloadExtreme() ? 2 : 1; }
+  function canDrive() {
+    return !titleOpen && !titleRemaining && !paused && !tabHidden && !rotateBlocked &&
+      !crashing && !challengeGameOver && !hud.isPauseMenuOpen() && !hud.isGuideOpen();
+  }
+  function setOverloadBrake(active) {
+    if (active === overloadBrake) return;
+    overloadBrake = active;
+    u.uOverloadBrake.value = active ? 1 : 0;
+    if (active) sound.playOverloadBrake();
+    dirty = true;
+  }
+  function triggerOverload() {
+    if (!canDrive()) return false;
+    if (!overdriveStacks) {
+      notify('过载层数不足 · 满速极限避让充能');
+      return false;
+    }
+    applyStacks(overdriveStacks - 1);
+    overloadTimer = OVERLOAD_SECONDS;
+    overloadChain++;
+    const inferno = isOverloadExtreme();
+    overloadInferno = inferno;
+    u.uOverloadExtreme.value = inferno ? 1 : 0;
+    if (inferno) {
+      u.uOverloadPulse.value = 1;
+      u.uOverload.value = Math.max(u.uOverload.value, .45);
+      sound.playOverloadIgnite(true);
+    } else {
+      u.uOverloadThrustPulse.value = 1;
+      u.uOverloadThrust.value = Math.max(u.uOverloadThrust.value, .55);
+      sound.playOverloadThrust();
+    }
+    setOverloadBrake(hud.getInputs().brake);
+    return true;
+  }
+  // Count the last powered tick (including encounters) before the fuse goes out.
+  function advanceOverload() {
+    if (overloadTimer > 0) {
+      overloadTimer -= stepSize;
+      if (overloadTimer <= 1e-9) {
+        overloadTimer = overloadChain = 0;
+        overloadInferno = false;
+        setOverloadBrake(false);
+        dirty = true;
+      }
+    }
+    const burning = overloadTimer > 0;
+    const inferno = isOverloadExtreme();
+    if (inferno && !overloadInferno) {
+      u.uOverloadPulse.value = 1;
+      u.uOverload.value = Math.max(u.uOverload.value, .45);
+      sound.playOverloadIgnite(true);
+      dirty = true;
+    }
+    overloadInferno = inferno;
+    u.uOverload.value = clamp(u.uOverload.value + stepSize * (inferno ? 12 : -6.5), 0, 1);
+    u.uOverloadPulse.value = Math.max(0, u.uOverloadPulse.value - stepSize / .35);
+    u.uOverloadExtreme.value = inferno ? 1 : 0;
+    u.uOverloadThrust.value = clamp(u.uOverloadThrust.value + stepSize * (burning && !inferno ? 12 : -6.5), 0, 1);
+    u.uOverloadThrustPulse.value = Math.max(0, u.uOverloadThrustPulse.value - stepSize / .36);
+  }
   function applyStacks(stacks) {
     overdriveStacks = clamp(Math.trunc(stacks), 0, MAX_OVERDRIVE_STACKS);
     currentMaxSpeed = BASE_MAX_SPEED + overdriveStacks * OVERDRIVE_STEP_KMH;
     accelMultiplier = 1 + overdriveStacks * OVERDRIVE_ACCEL_STEP;
-    speed = Math.min(speed, currentMaxSpeed);
+    // Changing the cap during a burn or its coast-out must never truncate momentum.
     if (!crashing && !challengeGameOver) runPeakOverdrive = Math.max(runPeakOverdrive, overdriveStacks);
     dirty = true;
   }
   function clearOverdrive() {
+    overloadTimer = overloadChain = 0;
+    overloadBrake = overloadInferno = false;
+    u.uOverload.value = u.uOverloadExtreme.value = u.uOverloadPulse.value = u.uOverloadBrake.value = 0;
+    u.uOverloadThrust.value = u.uOverloadThrustPulse.value = 0;
+    speed = Math.min(speed, BASE_MAX_SPEED);
     pendingDodge.serial = overdrivePulse = combo = comboUntil = 0;
     eventGrade = '';
     applyStacks(0);
@@ -159,7 +250,7 @@ function boot() {
   }
   function setSpeed(kmh) {
     if (!crashing && !challengeGameOver && Number.isFinite(kmh)) {
-      speed = clamp(kmh, 0, currentMaxSpeed);
+      speed = clamp(kmh, 0, overloadTimer > 0 ? SPEED_SAFETY_LIMIT : currentMaxSpeed);
       runPeakSpeed = Math.max(runPeakSpeed, speed);
     }
     syncAudioFrame();
@@ -167,6 +258,7 @@ function boot() {
     dirty = true;
   }
   function notify(message, duration = 1.55, grade = '') {
+    if (titleOpen) { dirty = true; return; }
     eventText = message; eventGrade = grade; eventUntil = time + duration; dirty = true;
   }
   function setMode(mode) {
@@ -180,6 +272,7 @@ function boot() {
     }
     previousBestScore = bestScore;
     traffic.reset(mode, distanceS);
+    if (titleOpen) { syncHud(); return; }
     // Apply the hard cap immediately, ease the extra angle out over a few frames.
     fovRelease = T.MathUtils.smoothstep(speed, BASE_MAX_SPEED, 350);
     clearScore();
@@ -189,30 +282,83 @@ function boot() {
   function toggleMode() { setMode(gameMode === 'casual' ? 'challenge' : 'casual'); }
   function setAudioMuted(muted) { sound.setMuted(!!muted); dirty = true; }
   function toggleMute() {
-    sound.unlock();
+    if (!titleOpen) sound.unlock();
     const next = !sound.isMuted();
     sound.setMuted(next);
     notify(next ? '音效已静音' : '音效已开启', 1.2);
   }
   function setRadioEnabled(enabled) { sound.setRadioEnabled(!!enabled); dirty = true; }
   function toggleRadio() {
-    sound.unlock();
+    if (!titleOpen) sound.unlock();
     const next = !sound.isRadioEnabled();
     sound.setRadioEnabled(next);
     notify(next ? (sound.isMuted() ? '都市电台已开启（当前静音）' : '都市巡航电台 · 已开启') : '都市巡航电台 · 已关闭', 1.35);
   }
-  function resetRun() {
+  function runDistanceS() { return titleOpen ? 0 : distanceS - runOriginS; }
+
+  function prepareRun(startS, initialSpeed) {
     jointTime = -Infinity;
     previousBestScore = bestScore;
     challengeGameOver = false; settlementDelay = 0; settlementOpen = false;
     hud.clearInputs(); braking = throttling = crashing = false; explosion.reset();
     crashElapsed = invulnerability = culprit = collisionCount = nearMissCount = combo = bestCombo = comboUntil = 0;
-    distanceS = laneVelocity = lean = steer = accumulator = 0; lane = targetLane = shotSide = 1; speed = 90;
+    distanceS = runOriginS = startS;
+    eventUntil = laneVelocity = lean = steer = accumulator = 0;
+    lane = targetLane = shotSide = 1; speed = initialSpeed;
     clearScore(); fovRelease = 0;
     traffic.reset(gameMode, distanceS); resetInterpolation(); syncTrack();
     syncAudioFrame(); sound.update(0, audioFrame);
+    dirty = true;
+  }
+  function resetRun() {
+    if (titleOpen || titleRemaining > 0) setTitle(false, true);
+    prepareRun(0, 90);
     notify('重新出发');
     syncHud();
+  }
+  function setTitle(open, instant) {
+    if (hud.isPauseMenuOpen()) setPauseMenuOpen(false);
+    hud.setGuideOpen(false);
+    hud.setDrawerOpen(false);
+    titleOpen = open;
+    titleRemaining = open || instant ? 0 : TITLE_DURATION;
+    titleTransition = open || titleRemaining > 0 ? 1 : 0;
+    hud.setTitleOpen(open, instant);
+    syncSuspension();
+    setCamera(preset);
+    last = performance.now();
+  }
+  function startGame(instant = false, userGesture = false) {
+    if (!titleOpen) return;
+    if (userGesture) sound.unlock();
+    setTitle(false, instant);
+    // Keep the road, city and weather at the same station; only the trip meter restarts.
+    prepareRun(distanceS, 90);
+    syncHud();
+  }
+  function setTitleOpen(open) {
+    if (!open) {
+      if (titleOpen) startGame(true);
+      else if (titleRemaining > 0) advanceTitle(titleRemaining);
+      return;
+    }
+    if (titleOpen) return;
+    setTitle(true, true);
+    prepareRun(distanceS, TITLE_SPEED);
+    syncHud();
+  }
+  function advanceTitle(seconds) {
+    if (titleRemaining <= 0) return;
+    titleRemaining = seconds + 1e-9 >= titleRemaining ? 0 : titleRemaining - seconds;
+    const weight = (titleRemaining / TITLE_DURATION) ** 3;
+    // Switch rigs once, before the approaching eye could intersect the rider.
+    if (preset === 3 && titleTransition > COCKPIT_ENTRY && weight <= COCKPIT_ENTRY) bike.setFirstPerson(true);
+    titleTransition = weight;
+    if (!titleRemaining) {
+      hud.setTitleOpen(false, true);
+      syncSuspension();
+    }
+    if (paused) dirty = true;
   }
   function syncTrack() {
     const { pos, tangent, right } = sampleLane(distanceS, lane, 0, track);
@@ -234,6 +380,7 @@ function boot() {
     if (!Number.isFinite(metres)) throw new RangeError('Invalid distance');
     pendingDodge.serial = 0;
     jointTime = -Infinity;
+    runOriginS = 0;
     distanceS = metres; traffic.reset(gameMode, distanceS); resetInterpolation(); syncTrack();
     syncAudioFrame(); sound.update(0, audioFrame);
     dirty = true; draw();
@@ -257,7 +404,7 @@ function boot() {
     const { pos, tangent, right, up } = view, shot = shots[preset];
     const rush = T.MathUtils.smoothstep(speed, 115, 220);
     const od = T.MathUtils.smoothstep(speed, BASE_MAX_SPEED, 350);
-    const kick = T.MathUtils.smoothstep(overdrivePulse, .25, 1);
+    const kick = T.MathUtils.smoothstep(overdrivePulse, .25, 1) + u.uOverloadPulse.value * 1.6 + u.uOverloadThrustPulse.value * 1.35;
     let vibration = 0;
     if (!paused && !crashing && speed > 110) {
       vibration = rush * rush * (.010 * Math.sin(renderTime * 87) + .007 * Math.sin(renderTime * 139));
@@ -269,11 +416,12 @@ function boot() {
     }
     let bank;
     let fov = T.MathUtils.lerp(shot.fov, shot.maxFov, rush) + (shot.odFov - shot.maxFov) * Math.max(od, fovRelease) + 1.65 * kick;
+    fov += u.uOverload.value * (2 + 4 * T.MathUtils.smoothstep(speed, OVERLOAD_INFERNO_KMH, 700)) + u.uOverloadThrust.value * 1.5;
     if (shot.firstPerson) {
       // Reserve horizontal space for both hands in portrait without stretching the projection.
       const narrow = clamp((1 / camera.aspect - 1.05) / 1.12, 0, 1);
       const height = 1.315 + .17 * narrow - .018 * rush + vibration * .36;
-      const back = .23 + .19 * narrow - .068 * rush - .027 * od - .012 * kick;
+      const back = Math.max(.08, .23 + .19 * narrow - .068 * rush - .027 * od - .012 * kick);
       fov += narrow * (27 - 10 * rush - 5 * od);
       camera.position.copy(pos).addScaledVector(up, height * Math.cos(roll))
         .addScaledVector(right, -height * Math.sin(roll)).addScaledVector(tangent, -back);
@@ -291,34 +439,71 @@ function boot() {
       focus.copy(pos).addScaledVector(right, aim[0] * side).addScaledVector(up, aim[1]).addScaledVector(tangent, -aim[2]);
       bank = preset === 0 ? roll * (.14 + .11 * rush) + right.y * .46 * rush : roll * .06;
     }
+    if (titleTransition > 0) {
+      // Look down the bridge past the rider. Blend unit sight lines, not focus
+      // distances: the cockpit looks 22 m ahead while the side shot aims nearby.
+      const narrow = clamp((1.45 - camera.aspect) / 1.05, 0, 1);
+      const x = laneOffset(laneNow);
+      // Start farther back than the chase shots, near the lane divider. Pan
+      // toward the rider on narrow displays to keep the bike in frame.
+      const side = clamp(1.8 - .86 * narrow, -6.5 - x, 6.5 - x);
+      titleEye.copy(pos).addScaledVector(right, side).addScaledVector(up, 1.08)
+        .addScaledVector(tangent, -6 - narrow * 2.8);
+      // In portrait the open stretch of road is below, not beside, the buttons.
+      titleAim.copy(tangent).addScaledVector(right, .16 - .30 * narrow)
+        .addScaledVector(up, .12 + .16 * narrow).normalize();
+      focus.sub(camera.position).normalize().lerp(titleAim, titleTransition);
+      camera.position.lerp(titleEye, titleTransition);
+      focus.add(camera.position);
+      fov = T.MathUtils.lerp(fov, 55 + narrow * 9, titleTransition);
+      bank = T.MathUtils.lerp(bank, -.038, titleTransition);
+    }
     camera.up.copy(up); camera.lookAt(focus);
     camera.position.add(explosion.getCameraShake());
     camera.rotateY(yaw); camera.rotateX(-pitch);
     camera.rotateZ(bank);
-    camera.fov = fov;
+    camera.fov = Math.min(fov, camera.aspect >= 1 ? 92 : 104);
     camera.updateProjectionMatrix();
   }
   function setCamera(index) {
     preset = clamp(Math.trunc(index) || 0, 0, shots.length - 1);
-    bike.setFirstPerson(preset === 3);
+    bike.setFirstPerson(preset === 3 && titleTransition <= COCKPIT_ENTRY);
     shotSide = lane < 1.5 ? 1 : -1; yaw = pitch = 0; dirty = true;
   }
   function trigger(zone = 1) {
     const z = clamp(Math.trunc(zone) || 0, 0, 2);
     sky.triggerLightning(z);
     lastThunderTime = time;
-    sound.playThunder(z);
+    if (!titleOpen) sound.playThunder(z);
     dirty = true;
+  }
+  function syncSuspension() {
+    const blocked = !titleOpen && titleRemaining === 0 && hud.shouldPromptRotation();
+    if (blocked !== rotateBlocked) {
+      rotateBlocked = blocked;
+      if (blocked) {
+        hud.clearInputs();
+        braking = throttling = false;
+      } else last = performance.now();
+      dirty = true;
+    }
+    sound.setPaused(titleOpen || paused || tabHidden || rotateBlocked);
   }
   function pause(value) {
     jointTime = -Infinity;
     paused = !!value; accumulator = 0; last = performance.now(); resetInterpolation();
-    sound.setPaused(paused || tabHidden);
+    syncSuspension();
     if (!paused && hud.isPauseMenuOpen()) hud.setPauseMenuOpen(false);
     dirty = true;
   }
 
   function setPauseMenuOpen(open) {
+    if (titleOpen) {
+      // Settings are a live preview, not a simulation pause.
+      if (open) hud.setGuideOpen(false);
+      hud.setPauseMenuOpen(open);
+      return;
+    }
     if (open) {
       hud.setDrawerOpen(false);
       hud.clearInputs();
@@ -332,12 +517,13 @@ function boot() {
   }
 
   const hud = createHUD({
-    onUserGesture() { sound.unlock(); dirty = true; },
+    startGame(userGesture) { startGame(false, userGesture); },
+    onUserGesture() { if (!titleOpen) sound.unlock(); dirty = true; },
     setWeather(key) { setWeather(key); },
     cycleCamera() { setCamera((preset + 1) % shots.length); },
     setCamera,
     setMode,
-    setPauseMenuOpen,
+    setPauseMenuOpen, triggerOverload,
     triggerLightning() { trigger(); },
     toggleMute,
     toggleRadio,
@@ -353,6 +539,7 @@ function boot() {
       dirty = true;
     },
     onBlur() { braking = throttling = false; },
+    onRotateChange: syncSuspension,
     onFullscreenChange(active) {
       resize();
       notify(active ? '已进入全屏' : '已退出全屏', 1.2);
@@ -373,7 +560,7 @@ function boot() {
     hudView.invulnerability = invulnerability;
     hudView.paused = paused;
     hudView.speed = speed;
-    hudView.distanceS = distanceS;
+    hudView.distanceS = runDistanceS();
     hudView.sectionLabel = themeNames[track.zone] || '观景高架';
     hudView.lane = lane;
     hudView.targetLane = targetLane;
@@ -392,6 +579,11 @@ function boot() {
     hudView.extremeDodgeCount = extremeDodgeCount;
     hudView.overdriveStacks = overdriveStacks;
     hudView.currentMaxSpeed = currentMaxSpeed;
+    hudView.overloadTimer = overloadTimer;
+    hudView.overloadChain = overloadChain;
+    hudView.overloadExtreme = isOverloadExtreme();
+    hudView.overloadBraking = overloadBrake;
+    hudView.scoreMultiplier = scoreMultiplier();
     hudView.isAtCurrentCap = isAtCurrentCap();
     hudView.eventGrade = eventGrade;
     hudView.eventText = eventText;
@@ -408,7 +600,15 @@ function boot() {
     throttling = inputs.throttle;
     braking = inputs.brake;
     const wasArmed = isAtCurrentCap(), wasOD = speed > BASE_MAX_SPEED;
-    speed = clamp(speed + stepSize * (braking ? -42 : throttling ? 28 * accelMultiplier : 0), 0, currentMaxSpeed);
+    const burning = overloadTimer > 0;
+    setOverloadBrake(burning && braking);
+    if (!burning && speed > currentMaxSpeed) {
+      const decay = Math.max(52, (speed - currentMaxSpeed) * 1.15);
+      speed = Math.max(currentMaxSpeed, speed - stepSize * decay) - (braking ? stepSize * 42 : 0);
+    } else {
+      const accel = braking ? -42 : throttling ? 28 * accelMultiplier : 0;
+      speed = clamp(speed + stepSize * accel * (burning ? OVERLOAD_ACCEL_MULT : 1), 0, burning ? SPEED_SAFETY_LIMIT : currentMaxSpeed);
+    }
     runPeakSpeed = Math.max(runPeakSpeed, speed);
     if (wasArmed !== isAtCurrentCap() || wasOD !== (speed > BASE_MAX_SPEED)) dirty = true;
     distanceS += speed * stepSize / 3.6;
@@ -464,7 +664,7 @@ function boot() {
       const speedMult = Math.pow(Math.max(1, p.speedAtStart / 100), 1.35);
       const comboMult = 1 + Math.min(combo, 15) * .18;
       const basePts = extreme ? (1600 + 180 * (overdriveStacks + 1)) : close ? 620 : 240;
-      const pts = Math.round(basePts * speedMult * comboMult);
+      const pts = Math.round(basePts * speedMult * comboMult) * scoreMultiplier();
       if (challenge) {
         dodgeScore += pts;
         score += pts;
@@ -479,7 +679,7 @@ function boot() {
         extremeDodgeCount++;
         if (overdriveStacks < MAX_OVERDRIVE_STACKS) {
           applyStacks(overdriveStacks + 1);
-          if (throttling && !braking) speed = Math.min(currentMaxSpeed, speed + 3.5);
+          if (throttling && !braking && speed < currentMaxSpeed) speed = Math.min(currentMaxSpeed, speed + 3.5);
         }
         overdrivePulse = 1;
         sound.playExtremeDodge(overdriveStacks);
@@ -533,7 +733,7 @@ function boot() {
       if (separation < .60 || separation > 1.38) continue;
       v.passed = true; nearMissCount++; combo++; comboUntil = Math.max(comboUntil, time + 4.2);
       if (gameMode === 'challenge') {
-        const nmPts = Math.round(260 * (1 + combo * .28) * Math.pow(Math.max(1, speed / 110), 1.25));
+        const nmPts = Math.round(260 * (1 + combo * .28) * Math.pow(Math.max(1, speed / 110), 1.25)) * scoreMultiplier();
         nearMissScore += nmPts;
         score += nmPts;
       }
@@ -548,7 +748,7 @@ function boot() {
         const vFactor = Math.pow((speed - 50) / 100, 1.75);
         const odFactor = 1 + overdriveStacks * .24;
         const cFactor = 1 + Math.min(combo, 15) * .08;
-        const dc = stepSize * 46 * vFactor * odFactor * cFactor;
+        const dc = stepSize * 46 * vFactor * odFactor * cFactor * scoreMultiplier();
         cruiseScore += dc;
         score += dc;
       }
@@ -568,10 +768,14 @@ function boot() {
     overdrivePulse = Math.max(0, overdrivePulse - stepSize / .24);
     fovRelease = Math.max(0, fovRelease - stepSize / .2);
     if (combo && time + 1e-9 >= comboUntil) { combo = 0; dirty = true; }
-    if (!crashing && !challengeGameOver) drive();
+    if (titleOpen) distanceS += TITLE_SPEED * stepSize / 3.6;
+    else if (!crashing && !challengeGameOver) drive();
     syncTrack();
     traffic.step(stepSize, distanceS, lane, speed);
-    if (crashing) {
+    if (titleOpen) {
+      // Reserve the cruising lane so traffic cannot pass through the unattended rider.
+      traffic.clearRecovery(distanceS, 1, 0);
+    } else if (crashing) {
       if (challengeGameOver) {
         if (crashElapsed < CRASH_TIME) {
           crashElapsed = Math.min(CRASH_TIME, crashElapsed + stepSize);
@@ -594,6 +798,7 @@ function boot() {
       checkEncounters();
       if (invulnerability > 0) invulnerability = invulnerability <= stepSize + 1e-9 ? 0 : invulnerability - stepSize;
     }
+    advanceOverload();
     machine.update(stepSize);
     sky.step(stepSize, s, speed);
 
@@ -603,7 +808,7 @@ function boot() {
       lastThunderTime = time;
       const lateralDot = u.uFlashDir.value.dot(track.right);
       const autoZone = lateralDot < -0.18 ? 0 : lateralDot > 0.18 ? 2 : 1;
-      sound.playThunder(autoZone);
+      if (!titleOpen) sound.playThunder(autoZone);
     }
     prevFlash = currFlash;
 
@@ -642,7 +847,7 @@ function boot() {
     pipeline.render(scene, fx, camera, pos);
     if (debug) { for (let i = 0, e; (e = gl.getError()) !== gl.NO_ERROR && i < 16; i++) webglErrors++; }
     const now = performance.now();
-    if (dirty || now - hudTime > 140) { syncHud(); hudTime = now; }
+    if (dirty || (!titleOpen && now - hudTime > (overloadTimer > 0 ? 35 : 140))) { syncHud(); hudTime = now; }
     dirty = false;
   }
 
@@ -655,17 +860,20 @@ function boot() {
 
   function frame(now) {
     const elapsed = last ? Math.max(0, (now - last) / 1000) : 0; last = now;
-    if (!paused) {
+    advanceTitle(elapsed);
+    // Only suspend real-time play; explicit debug steps still advance the simulation.
+    const suspended = paused || rotateBlocked;
+    if (!suspended) {
       if (elapsed > 0) fps = fps ? (fps * .91 + Math.min(240, 1 / elapsed) * .09) : 1 / elapsed;
       advance(Math.min(elapsed, .2));
     }
-    if (!paused || dirty) draw(paused ? 1 : clamp(accumulator / stepSize, 0, 1));
+    if (!suspended || dirty) draw(paused ? 1 : clamp(accumulator / stepSize, 0, 1));
     frameId = requestAnimationFrame(frame);
   }
 
   on(document, 'visibilitychange', () => {
     tabHidden = document.hidden;
-    sound.setPaused(paused || tabHidden);
+    syncSuspension();
     if (tabHidden) {
       last = 0; accumulator = 0; resetInterpolation(); braking = throttling = false;
     }
@@ -678,7 +886,8 @@ function boot() {
     const { audioUnlocked, audioMuted, radioEnabled, gear, rpmNorm } = sound.getState();
     return {
       weatherKey: s.weatherKey, weatherLabel: s.label, transitioning: s.transitioning, transitionProgress: s.transitionProgress,
-      paused, pauseMenuOpen: hud.isPauseMenuOpen(), fullscreen: isFullscreen(), firstPerson: preset === 3,
+      titleOpen, titleTransition, guideOpen: hud.isGuideOpen(), runDistanceS: runDistanceS(),
+      paused, rotateBlocked, pauseMenuOpen: hud.isPauseMenuOpen(), fullscreen: isFullscreen(), firstPerson: preset === 3,
       painterlyEnabled: painterly, cameraPreset: preset, speedKmh: speed, fps, drawCalls: renderer.info.render.calls,
       distanceS, lane, targetLane, sectionTheme: track.zone, activeViaductChunks: activeChunks, recenterCount, seamMaxError,
       gameMode, activeTraffic: traffic.active, trafficMax: traffic.max, trafficAvoidances: traffic.avoidances,
@@ -688,6 +897,8 @@ function boot() {
       cruiseScore: Math.round(cruiseScore), dodgeScore: Math.round(dodgeScore), nearMissScore: Math.round(nearMissScore),
       score: Math.round(score), bestScore, overdriveStacks, currentMaxSpeed, accelMultiplier,
       isAtCurrentCap: isAtCurrentCap(), extremeDodgeCount, lastDodgeGrade, overdrivePulse,
+      overloadActive: overloadTimer > 0, overloadTimer, overloadChain, overloadExtreme: isOverloadExtreme(),
+      overloadBraking: overloadBrake, scoreMultiplier: scoreMultiplier(), overloadReady: overdriveStacks > 0 && canDrive(),
       trafficSnapshot: traffic.snapshot(distanceS),
       activeCityChunks: cityscape.getMetrics().activeChunks, tuck, sparkMode, headlightMode, wheelSpinRad,
       audioUnlocked, audioMuted, radioEnabled, gear, rpmNorm,
@@ -716,15 +927,17 @@ function boot() {
   function setOverdriveStacks(stacks) {
     if (crashing || challengeGameOver || !Number.isFinite(stacks)) return;
     pendingDodge.serial = 0;
+    const coasting = speed > currentMaxSpeed;
     applyStacks(stacks);
-    setSpeed(speed);
+    if (!coasting) setSpeed(speed);
   }
   if (debug) window.__HIGHWAY_DEBUG__ = Object.freeze({
+    startGame(instant = false) { startGame(instant); }, setTitleOpen, setGuideOpen: hud.setGuideOpen,
     setWeather,
     setTransitionSnapshot(from, to, progress) { machine.setTransitionSnapshot(from, to, progress); dirty = true; },
-    setPainterly, setCameraPreset: setCamera, setOverdriveStacks, triggerLightning: trigger, pause, teleport, setLane,
+    setPainterly, setCameraPreset: setCamera, setOverdriveStacks, triggerOverload, triggerLightning: trigger, pause, teleport, setLane,
     setSimulatedSpeed(kmh, allowOverdrive = false) {
-      if (allowOverdrive && kmh > currentMaxSpeed && Number.isFinite(kmh)) {
+      if (allowOverdrive && !overloadTimer && kmh > currentMaxSpeed && Number.isFinite(kmh)) {
         setOverdriveStacks(Math.ceil((kmh - BASE_MAX_SPEED) / OVERDRIVE_STEP_KMH));
       }
       setSpeed(kmh);
@@ -735,6 +948,7 @@ function boot() {
     },
     step(dtSeconds, count = 1) {
       if (!Number.isFinite(dtSeconds * count) || !Number.isFinite(dtSeconds) || dtSeconds < 0 || !Number.isSafeInteger(count) || count < 0) throw new RangeError('Invalid step');
+      advanceTitle(dtSeconds * count);
       advance(dtSeconds * count); dirty = true; draw();
     },
     getState: state, samplePixels
