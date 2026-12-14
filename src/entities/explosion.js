@@ -173,5 +173,6 @@ export function createExplosionSystem(scene,fxScene,u){
   }
   reset();
   return {trigger,update,reset,recenter,dispose,getCameraShake:()=>shake,
+    setAccentColor(hex){jade.uniforms.uBase.value.set(hex);},
     getFlashAmount:()=>burst.visible?.46*Math.max(0,1-age.value/.20)**2:0};
 }

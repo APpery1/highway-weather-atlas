@@ -1,8 +1,11 @@
 import * as T from 'three';
+import { LAOSJI } from '../config/customization.js';
+import { createStreetKit } from './laosji.js';
 import {
   createAfterburnerFXMaterial,
   createBurnFXMaterial,
   createCelMRTMaterial,
+  createDashScreenMRTMaterial,
   createGhostfireFlameFXMaterial,
   createGroundPoolFXMaterial,
   createTintGlassFXMaterial,
@@ -726,7 +729,8 @@ export function createPelicanBike(scene, fxScene, u) {
   const matTire = cel({ color: '#1a2832', id: 0.12, spec: 0.12, rimColor: '#4c6d79', rimStrength: 0.45 });
   const matRim = cel({ color: '#2b3d47', id: 0.24, finish: 2, spec: 0.55 });
   const matRotor = cel({ color: '#83949f', emission: '#ff380e', id: 0.24, finish: 2, spec: 0.8 });
-  const matGold = cel({ color: '#e5b864', id: 0.31, spec: 0.85, specColor: '#fff5d6', rimColor: '#c9a66b', rimStrength: 0.55 });
+  const trim = () => cel({ color: '#e5b864', id: 0.31, spec: 0.85, specColor: '#fff5d6', rimColor: '#c9a66b', rimStrength: 0.55 });
+  const matBikeAccent = trim(), matRiderTrim = trim(), matHelmetTrim = trim();
   const matCarbon = cel({ color: '#24353c', id: 0.45, finish: 1, spec: 0.32, rimColor: '#5c828a' });
   const matEngine = cel({ color: '#455760', id: 0.45, finish: 2, spec: 0.5 });
   const matFairing = cel({ color: '#1f846b', id: 0.52, spec: 0.72, specColor: '#d4fff2', rimColor: '#57bba3', rimStrength: 0.72 });
@@ -745,7 +749,10 @@ export function createPelicanBike(scene, fxScene, u) {
   const matFeatherNeck = cel({ color: '#f5efdc', id: 0.76, spec: 0.12, rimColor: '#d4e2d8', rimStrength: 0.55 });
   const matFeatherWing = cel({ color: '#f6f0df', id: 0.81, spec: 0.14, rimColor: '#d4e2d8', rimStrength: 0.58 });
   const matVest = cel({ color: '#174746', id: 0.38, spec: 0.28, rimColor: '#4e8a83', rimStrength: 0.55 });
-  const matHelmet = cel({ color: '#1b554e', id: 0.18, spec: 0.85, specColor: '#dcfff5', rimColor: '#5cb5a4', rimStrength: 0.75 });
+  const enamel = () => cel({ color: '#1b554e', id: 0.18, spec: 0.85, specColor: '#dcfff5', rimColor: '#5cb5a4', rimStrength: 0.75 });
+  const matHelmet = enamel(), matGloveAccent = enamel();
+  const matHelmetGlow = cel({ color: '#d8ffff', emission: '#38e8d8', strength: 1.85, pulse: .09, id: .86, neon: true });
+  const matDashScreen = createDashScreenMRTMaterial(u);
   const matBill = cel({ color: '#eebe6e', id: 0.63, spec: 0.48, specColor: '#fff5d8', rimColor: '#cca874', rimStrength: 0.52 });
   const matBillTip = cel({ color: '#a24c1b', id: 0.63, spec: 0.42 });
   const matPouch = cel({ color: '#df8b39', id: 0.88, spec: 0.25, specColor: '#ffe2b0', rimColor: '#cf9358', rimStrength: 0.48 });
@@ -781,7 +788,7 @@ export function createPelicanBike(scene, fxScene, u) {
     // Axle end caps in gold
     const capGeo = new T.CylinderGeometry(0.026, 0.026, width * 0.92, 12);
     capGeo.rotateZ(Math.PI * 0.5);
-    addMesh(capGeo, matGold, spinGroup);
+    addMesh(capGeo, matBikeAccent, spinGroup);
 
     // 5 forged Y-split spokes
     const spokeGeo = createYSpokeGeometry(0.212, Math.min(0.032, width * 0.16));
@@ -804,14 +811,14 @@ export function createPelicanBike(scene, fxScene, u) {
     if (isFront) {
       for (const s of [-1, 1]) {
         addMesh(rotorGeo, matRotor, spinGroup, s * (width * 0.42), 0, 0, false);
-        addMesh(carrierGeo, matGold, spinGroup, s * (width * 0.41), 0, 0, false);
+        addMesh(carrierGeo, matBikeAccent, spinGroup, s * (width * 0.41), 0, 0, false);
       }
     } else {
       addMesh(rotorGeo, matRotor, spinGroup, width * 0.46, 0, 0, false);
-      addMesh(carrierGeo, matGold, spinGroup, width * 0.45, 0, 0, false);
+      addMesh(carrierGeo, matBikeAccent, spinGroup, width * 0.45, 0, 0, false);
       // Left rear sprocket
       const sprocketGeo = createRotorGeometry(0.135, 0.075, 0.01);
-      addMesh(sprocketGeo, matGold, spinGroup, -width * 0.47, 0, 0, false);
+      addMesh(sprocketGeo, matBikeAccent, spinGroup, -width * 0.47, 0, 0, false);
     }
     return spinGroup;
   }
@@ -840,14 +847,14 @@ export function createPelicanBike(scene, fxScene, u) {
   addMesh(clampGeo, matCarbon, cockpit, 0, 0.045, 0);
   addMesh(clampGeo, matCarbon, steerTurn, 0, -0.11, 0);
   // Central steering stem nut
-  addMesh(new T.CylinderGeometry(0.026, 0.028, 0.032, 12), matGold, cockpit, 0, 0.056, 0.004);
+  addMesh(new T.CylinderGeometry(0.026, 0.028, 0.032, 12), matBikeAccent, cockpit, 0, 0.056, 0.004);
   // Extend the fork tops to the raised clip-ons only in the helmet view.
   const risers = new T.Group();
   cockpit.add(risers);
   risers.visible = false;
   for (const side of [-1, 1]) {
     const x = side * .112;
-    addMesh(new T.CylinderGeometry(.029, .029, .16, 16), matGold, risers, x, -.024, 0);
+    addMesh(new T.CylinderGeometry(.029, .029, .16, 16), matBikeAccent, risers, x, -.024, 0);
     addMesh(new T.CylinderGeometry(.021, .021, .009, 12), matTitanium, risers, x, .058, 0);
     addMesh(new T.CylinderGeometry(.013, .013, .008, 6), matCarbon, risers, x, .065, 0);
   }
@@ -857,7 +864,7 @@ export function createPelicanBike(scene, fxScene, u) {
   const forkLowerGeo = new T.CylinderGeometry(0.021, 0.022, 0.29, 14);
   const forkBootGeo = new T.CylinderGeometry(0.032, 0.028, 0.058, 12);
   for (const side of [-1, 1]) {
-    addMesh(forkUpperGeo, matGold, steerTurn, side * 0.112, -0.13, 0);
+    addMesh(forkUpperGeo, matBikeAccent, steerTurn, side * 0.112, -0.13, 0);
     addMesh(forkLowerGeo, matTitanium, steerTurn, side * 0.112, -0.43, 0);
     addMesh(forkBootGeo, matCarbon, steerTurn, side * 0.112, -FORK_LENGTH + 0.015, 0);
   }
@@ -885,7 +892,7 @@ export function createPelicanBike(scene, fxScene, u) {
   caliperGeo.translate(0, 0, -0.017);
   caliperGeo.rotateY(Math.PI * 0.5);
   for (const side of [-1, 1]) {
-    const cal = addMesh(caliperGeo, matGold, frontAxleMount, side * 0.078, -0.02, 0.135);
+    const cal = addMesh(caliperGeo, matBikeAccent, frontAxleMount, side * 0.078, -0.02, 0.135);
     cal.rotation.x = 0.25;
   }
 
@@ -925,7 +932,7 @@ export function createPelicanBike(scene, fxScene, u) {
       [side * 0.345, -0.006, 0.084]
     ];
     addMesh(createTaperedTube(gripCurve, () => 0.021, 8, 10), matTire, cockpit);
-    const endCap = addMesh(new T.CylinderGeometry(0.018, 0.015, 0.028, 10), matGold, cockpit, side * 0.356, -0.008, 0.089);
+    const endCap = addMesh(new T.CylinderGeometry(0.018, 0.015, 0.028, 10), matBikeAccent, cockpit, side * 0.356, -0.008, 0.089);
     endCap.rotation.z = side * Math.PI * 0.47;
     endCap.rotation.y = -side * 0.34;
     // Curved brake / clutch lever
@@ -934,7 +941,7 @@ export function createPelicanBike(scene, fxScene, u) {
       [side * 0.27, 0.004, -0.012],
       [side * 0.335, -0.004, 0.025]
     ];
-    addMesh(createTaperedTube(leverCurve, t => lerp(0.007, 0.0045, t), 10, 6), matGold, standardLevers);
+    addMesh(createTaperedTube(leverCurve, t => lerp(0.007, 0.0045, t), 10, 6), matBikeAccent, standardLevers);
     // X follows the rubber sleeve; remove the fork rake from the glove's up axis.
     const axis = new T.Vector3().fromArray(gripCurve[1]).sub(new T.Vector3().fromArray(gripCurve[0])).normalize().multiplyScalar(side);
     const aft = new T.Vector3().crossVectors(axis, new T.Vector3(0, Math.cos(FORK_RAKE), -Math.sin(FORK_RAKE))).normalize();
@@ -943,12 +950,51 @@ export function createPelicanBike(scene, fxScene, u) {
     gripTargets[i].position.set(side * 0.285, 0.004, 0.062);
     cockpit.add(gripTargets[i]);
   }
-  // Compact digital TFT dash pod
-  const dashGeo = new T.BoxGeometry(0.14, 0.068, 0.025);
-  const dashMesh = addMesh(dashGeo, matCarbon, cockpit, 0, 0.085, -0.065, false);
-  dashMesh.rotation.x = -0.55;
-  const dashScreen = addMesh(new T.BoxGeometry(0.115, 0.048, 0.006), matNeonChassis, cockpit, 0, 0.088, -0.053, false);
-  dashScreen.rotation.x = -0.55;
+  // Fixed fairing mount. Bake the bezel, but keep the UV-bearing panel separate.
+  const dashGroup = new T.Group();
+  dashGroup.name = 'dashGroup';
+  leanPivot.add(dashGroup);
+  function bevel(shape, depth, size = .002) {
+    return new T.ExtrudeGeometry(shape, { depth, bevelSize: size, bevelThickness: size, bevelSegments: 2 });
+  }
+  const bezel = new T.Shape();
+  bezel.moveTo(-.08, .038);
+  bezel.lineTo(.08, .038);
+  bezel.lineTo(.085, .025);
+  bezel.lineTo(.081, -.029);
+  bezel.lineTo(.074, -.038);
+  bezel.lineTo(-.074, -.038);
+  bezel.lineTo(-.081, -.029);
+  bezel.lineTo(-.085, .025);
+  bezel.closePath();
+  addMesh(bevel(bezel, .011), matCarbon, dashGroup, 0, 0, -.014, false);
+  const hood = new T.Shape();
+  hood.moveTo(-.088,.039);
+  hood.lineTo(-.073,.045);
+  hood.quadraticCurveTo(0,.052,.073,.045);
+  hood.lineTo(.088,.039);
+  hood.closePath();
+  addMesh(bevel(hood, .023, .0015), matCarbon, dashGroup, 0, 0, -.01, false);
+  for (const side of [-1, 1]) {
+    addMesh(createTaperedTube([
+      [side*.079,-.038,.001], [side*.084,-.029,.002], [side*.086,.033,.003]
+    ], t => .0035-.001*t, 10, 6), matBikeAccent, dashGroup, 0, 0, 0, false);
+  }
+  const dashScreen = addMesh(new T.PlaneGeometry(.152, .068), matDashScreen, dashGroup, 0, 0, 0, false);
+  dashScreen.name = 'dashScreen';
+
+  // Keep the two feet on the nose (y=.8346) while lowering the cockpit lip.
+  // The FX glass and opaque base arc share this transform.
+  const glassScale = new T.Vector3(1, 1.22, .60);
+  const glassOffset = new T.Vector3(0, .8346 - .89 * glassScale.y, -.336);
+  const glassGeometry = createWindshieldGeometry();
+  const baseArc = [];
+  for (let i = 0; i <= 14; i++) {
+    const v = new T.Vector3().fromBufferAttribute(glassGeometry.attributes.position, i);
+    baseArc.push(v.multiply(glassScale).add(glassOffset).toArray());
+  }
+  const fpWindshieldFrame = addMesh(createTaperedTube(baseArc, () => .012, 28, 8), matCarbon, leanPivot, 0, 0, 0, false);
+  fpWindshieldFrame.name = 'fpWindshieldFrame';
 
   // --- Rear Wheel, Sculpted Carbon Swingarm, Helical Gold Mono-Shock & Chain ---
   const rearWheel = buildWheelAssembly(0.24, false);
@@ -956,7 +1002,7 @@ export function createPelicanBike(scene, fxScene, u) {
   leanPivot.add(rearWheel);
 
   // Rear gold brake caliper
-  const rearCal = addMesh(caliperGeo, matGold, leanPivot, 0.118, WHEEL_RADIUS + 0.095, REAR_AXLE_Z - 0.065);
+  const rearCal = addMesh(caliperGeo, matBikeAccent, leanPivot, 0.118, WHEEL_RADIUS + 0.095, REAR_AXLE_Z - 0.065);
   rearCal.rotation.x = -0.9;
   rearCal.scale.setScalar(0.84);
 
@@ -989,9 +1035,9 @@ export function createPelicanBike(scene, fxScene, u) {
   leanPivot.add(shockGroup);
   addMesh(new T.CylinderGeometry(0.016, 0.016, 0.31, 10), matEngine, shockGroup);
   addMesh(new T.CylinderGeometry(0.024, 0.024, 0.11, 10), matCarbon, shockGroup, 0, 0.095, 0);
-  addMesh(createHelixSpringGeometry(7, 0.036, 0.23, 0.0078), matGold, shockGroup, 0, -0.005, 0);
-  addMesh(new T.CylinderGeometry(0.042, 0.042, 0.018, 12), matGold, shockGroup, 0, 0.115, 0);
-  addMesh(new T.CylinderGeometry(0.042, 0.042, 0.018, 12), matGold, shockGroup, 0, -0.122, 0);
+  addMesh(createHelixSpringGeometry(7, 0.036, 0.23, 0.0078), matBikeAccent, shockGroup, 0, -0.005, 0);
+  addMesh(new T.CylinderGeometry(0.042, 0.042, 0.018, 12), matBikeAccent, shockGroup, 0, 0.115, 0);
+  addMesh(new T.CylinderGeometry(0.042, 0.042, 0.018, 12), matBikeAccent, shockGroup, 0, -0.122, 0);
 
   // --- Perimeter Frame, Ribbed Engine Block & Machined Gold Clutch Cover ---
   for (const side of [-1, 1]) {
@@ -1038,19 +1084,19 @@ export function createPelicanBike(scene, fxScene, u) {
     new T.Vector2(0.098, 0)
   ], 24);
   clutchRingGeo.rotateZ(-Math.PI * 0.5);
-  addMesh(clutchRingGeo, matGold, leanPivot, 0.145, 0.36, -0.02);
+  addMesh(clutchRingGeo, matBikeAccent, leanPivot, 0.145, 0.36, -0.02);
   const clutchCenterGeo = new T.CylinderGeometry(0.056, 0.064, 0.025, 16);
   clutchCenterGeo.rotateZ(Math.PI * 0.5);
   addMesh(clutchCenterGeo, matCarbon, leanPivot, 0.184, 0.36, -0.02);
-  addMesh(new T.TorusGeometry(0.074, 0.008, 8, 24), matGold, leanPivot, 0.188, 0.36, -0.02).rotation.y = Math.PI * 0.5;
+  addMesh(new T.TorusGeometry(0.074, 0.008, 8, 24), matBikeAccent, leanPivot, 0.188, 0.36, -0.02).rotation.y = Math.PI * 0.5;
   // Left stator gold cover
-  const stator = addMesh(clutchRingGeo, matGold, leanPivot, -0.142, 0.37, -0.05);
+  const stator = addMesh(clutchRingGeo, matBikeAccent, leanPivot, -0.142, 0.37, -0.05);
   stator.rotation.y = Math.PI;
   stator.scale.setScalar(0.88);
 
   // Rearset knurled aluminum/gold footpegs & heel guards
   for (const side of [-1, 1]) {
-    const peg = addMesh(new T.CylinderGeometry(0.014, 0.014, 0.095, 10), matGold, leanPivot, side * 0.215, 0.375, 0.25);
+    const peg = addMesh(new T.CylinderGeometry(0.014, 0.014, 0.095, 10), matBikeAccent, leanPivot, side * 0.215, 0.375, 0.25);
     peg.rotation.z = Math.PI * 0.5;
     addMesh(createTaperedTube([[side * 0.14, 0.43, 0.16], [side * 0.18, 0.38, 0.25]], () => 0.015, 6, 6), matCarbon, leanPivot);
   }
@@ -1107,7 +1153,7 @@ export function createPelicanBike(scene, fxScene, u) {
       [side * 0.268, 0.725, -0.46],
       [side * 0.225, 0.59, -0.18]
     ];
-    addMesh(createTaperedTube(stripeCurve, t => lerp(0.009, 0.013, Math.sin(t * Math.PI)), 16, 6), matGold, leanPivot, 0, 0, 0, false);
+    addMesh(createTaperedTube(stripeCurve, t => lerp(0.009, 0.013, Math.sin(t * Math.PI)), 16, 6), matBikeAccent, leanPivot, 0, 0, 0, false);
 
     // Streamlined fairing mirrors
     const mirrorStalk = createTaperedTube([
@@ -1155,8 +1201,8 @@ export function createPelicanBike(scene, fxScene, u) {
     [0, 1.055, -0.30],
     [0, 1.032, -0.12],
     [0, 0.925, 0.04]
-  ], t => [0.022, 0.008], 14, 6), matGold, leanPivot, 0, 0, 0, false);
-  const fuelCap = addMesh(new T.CylinderGeometry(0.042, 0.046, 0.018, 16), matGold, leanPivot, 0, 1.048, -0.25, false);
+  ], t => [0.022, 0.008], 14, 6), matBikeAccent, leanPivot, 0, 0, 0, false);
+  const fuelCap = addMesh(new T.CylinderGeometry(0.042, 0.046, 0.018, 16), matBikeAccent, leanPivot, 0, 1.048, -0.25, false);
   fuelCap.rotation.x = 0.08;
   addMesh(new T.CylinderGeometry(0.026, 0.026, 0.022, 12), matCarbon, leanPivot, 0, 1.051, -0.25, false);
 
@@ -1184,7 +1230,7 @@ export function createPelicanBike(scene, fxScene, u) {
       [side * 0.148, 0.87, 0.44],
       [side * 0.132, 0.945, 0.72],
       [side * 0.068, 1.03, 1.02]
-    ], () => 0.0085, 10, 6), matGold, leanPivot, 0, 0, 0, false);
+    ], () => 0.0085, 10, 6), matBikeAccent, leanPivot, 0, 0, 0, false);
   }
   const tailLightBar = createTaperedTube([
     [-0.082, 1.01, 1.035],
@@ -1222,7 +1268,7 @@ export function createPelicanBike(scene, fxScene, u) {
     ], 12);
     addMesh(canGeo, matTitanium, canGroup);
     // Gold mounting band
-    const band = addMesh(new T.TorusGeometry(0.062, 0.008, 6, 16), matGold, canGroup, 0, 0, 0.04, false);
+    const band = addMesh(new T.TorusGeometry(0.062, 0.008, 6, 16), matBikeAccent, canGroup, 0, 0, 0.04, false);
     band.scale.set(0.92, 1.08, 1);
     // Heat-blued titanium outlet lip + dark inner bore
     const tipCollar = new T.CylinderGeometry(0.044, 0.049, 0.065, 14, 1, false);
@@ -1293,9 +1339,9 @@ export function createPelicanBike(scene, fxScene, u) {
       [side * 0.195, 0.365, -0.01],
       [side * 0.185, 0.26, 0.05]
     ], () => 0.012, 10, 6);
-    addMesh(piping, matGold, torsoGroup, 0, 0, 0, false);
+    addMesh(piping, matRiderTrim, torsoGroup, 0, 0, 0, false);
   }
-  addMesh(createTaperedTube([[0, 0.06, -0.15], [0, 0.22, -0.185], [0, 0.39, -0.145]], () => 0.009, 10, 6), matGold, torsoGroup, 0, 0, 0, false);
+  addMesh(createTaperedTube([[0, 0.06, -0.15], [0, 0.22, -0.185], [0, 0.39, -0.145]], () => 0.009, 10, 6), matRiderTrim, torsoGroup, 0, 0, 0, false);
 
   // Back carbon-fiber aero spine armor hump with gold trim (signature chase-view detail!)
   const spineGeo = createLoftGeometry([
@@ -1305,7 +1351,7 @@ export function createPelicanBike(scene, fxScene, u) {
     { x: 0, y: 0.415, z: 0.115, rx: 0.052, ry: 0.022, pitch: Math.PI * 0.5 }
   ], 14);
   addMesh(spineGeo, matCarbon, torsoGroup);
-  addMesh(createTaperedTube([[0, 0.13, 0.205], [0, 0.24, 0.242], [0, 0.36, 0.205]], () => 0.009, 10, 6), matGold, torsoGroup, 0, 0, 0, false);
+  addMesh(createTaperedTube([[0, 0.13, 0.205], [0, 0.24, 0.242], [0, 0.36, 0.205]], () => 0.009, 10, 6), matRiderTrim, torsoGroup, 0, 0, 0, false);
 
   // Local torso anchors for shoulders & neck base
   const neckRootLocal = new T.Vector3(0, 0.435, -0.035);
@@ -1374,18 +1420,97 @@ export function createPelicanBike(scene, fxScene, u) {
     [0, 0.132, 0.132],
     [0, 0.085, 0.168]
   ], () => [0.022, 0.0085], 16, 8);
-  addMesh(helmetStripe, matGold, headGroup, 0, 0, 0, false);
+  addMesh(helmetStripe, matHelmetTrim, headGroup, 0, 0, 0, false);
+
+  // Detachable modules use head-local metres. Each one is baked independently,
+  // so switching never creates geometry or welds the hidden shells to the head.
+  const helmetAddonRoot = new T.Group();
+  helmetAddonRoot.name = 'helmetAddonRoot';
+  headGroup.add(helmetAddonRoot);
+  const addonGroups = {
+    cyberCat: new T.Group(), mechaHorn: new T.Group(), streetCrown: new T.Group(), aeroFin: new T.Group()
+  };
+  const addonKeys = Object.keys(addonGroups);
+  for (const key of addonKeys) {
+    const group = addonGroups[key];
+    group.name = key;
+    group.visible = false;
+    helmetAddonRoot.add(group);
+  }
+  const { cyberCat, mechaHorn, streetCrown, aeroFin } = addonGroups;
+  for (const side of [-1, 1]) {
+    // Recessed luminous triangles on both faces, readable from chase and side views.
+    const ear = new T.Group();
+    ear.position.set(side*.081, .132, .005);
+    ear.rotation.set(.23, -side*.32, -side*.23);
+    cyberCat.add(ear);
+    function earLayer(radius, bottom, top, depth, mat) {
+      const shape = new T.Shape();
+      shape.moveTo(-radius, bottom);
+      shape.lineTo(side*radius*.42, top);
+      shape.lineTo(radius, bottom);
+      shape.closePath();
+      addMesh(bevel(shape, depth, .003), mat, ear, 0, 0, -depth*.5);
+    }
+    earLayer(.052, -.021, .111, .038, matHelmet);
+    earLayer(.042, -.009, .096, .045, matHelmetTrim);
+    earLayer(.029, .002, .073, .050, matHelmetGlow);
+    addMesh(createTaperedTube([
+      [side*.113,.042,-.033], [side*.137,.048,.022], [side*.142,.071,.103]
+    ], t => [.012*(1-t)+.002,.005], 8, 5), matHelmetTrim, cyberCat);
+
+    // Diamond-section swept V blades socketed into the brow sensor.
+    addMesh(createTaperedTube([
+      [0,.123,-.106], [side*.071,.153,-.091], [side*.115,.204,-.04], [side*.154,.27,.026]
+    ], t => [.021*(1-t*t)+.001,.013*(1-t)+.001], 9, 4), matHelmetTrim, mechaHorn);
+  }
+  addMesh(new T.OctahedronGeometry(.046), matCarbon, mechaHorn, 0, .128, -.099).scale.set(1, 1.25, .65);
+  addMesh(new T.OctahedronGeometry(.021), matHelmetGlow, mechaHorn, 0, .132, -.124);
+
+  streetCrown.position.set(.008, .146, .012);
+  streetCrown.rotation.set(.07, .26, -.16);
+  const band = addMesh(new T.TorusGeometry(.079,.012,6,25), matHelmetTrim, streetCrown);
+  band.rotation.x = Math.PI*.5;
+  addMesh(new T.CylinderGeometry(.084,.076,.026,10), matEyeIris, streetCrown, 0,.006,0);
+  const point = new T.Shape();
+  point.moveTo(-.048, .011);
+  point.lineTo(0, .097);
+  point.lineTo(.048, .011);
+  point.closePath();
+  const pointGeo = bevel(point, .01, .003);
+  for (let i = 0; i < 5; i++) {
+    const spike = new T.Group();
+    spike.rotation.y = TAU*i/5;
+    streetCrown.add(spike);
+    addMesh(pointGeo, matHelmetTrim, spike, 0, 0, .061).rotation.x = .32;
+    addMesh(new T.OctahedronGeometry(.013), matHelmetGlow, spike, 0, .093, .097);
+  }
+
+  // Draw the swept profile in (z,y), then turn its extrusion across the helmet.
+  const fin = new T.Shape();
+  fin.moveTo(-.075, .139);
+  fin.bezierCurveTo(.008, .208, .086, .259, .19, .266);
+  fin.quadraticCurveTo(.138, .196, .193, .097);
+  fin.lineTo(.035, .133);
+  fin.closePath();
+  addMesh(bevel(fin,.021,.004), matCarbon, aeroFin, .0105).rotation.y = -Math.PI*.5;
+  addMesh(createTaperedTube([
+    [0,.14,-.075], [0,.205,.013], [0,.25,.107], [0,.266,.19]
+  ], t => .012-.007*t, 16, 7), matHelmetTrim, aeroFin);
+  addMesh(createTaperedTube([
+    [0,.251,.181], [0,.192,.165], [0,.111,.189], [0,.085,.16]
+  ], () => .009, 14, 7), matHelmetGlow, aeroFin);
 
   // Helmet side vent ridges, goggle strap & gold hinge rivets
   for (const side of [-1, 1]) {
-    const rivet = addMesh(new T.CylinderGeometry(0.017, 0.017, 0.014, 12), matGold, headGroup, side * 0.126, 0.052, 0.012, false);
+    const rivet = addMesh(new T.CylinderGeometry(0.017, 0.017, 0.014, 12), matHelmetTrim, headGroup, side * 0.126, 0.052, 0.012, false);
     rivet.rotation.z = Math.PI * 0.5;
     // Side intake vent trim
     addMesh(createTaperedTube([
       [side * 0.118, 0.082, -0.035],
       [side * 0.126, 0.088, 0.045],
       [side * 0.105, 0.084, 0.112]
-    ], () => [0.006, 0.011], 8, 6), matGold, headGroup, 0, 0, 0, false);
+    ], () => [0.006, 0.011], 8, 6), matHelmetTrim, headGroup, 0, 0, 0, false);
   }
   // Dark carbon goggle strap wrapping around rear of helmet
   const strapCurve = [
@@ -1412,13 +1537,13 @@ export function createPelicanBike(scene, fxScene, u) {
     [0.068, 0.012, -0.112],
     [0.114, 0.016, -0.045]
   ], () => 0.0085, 16, 7);
-  addMesh(goggleTopRim, matGold, headGroup, 0, 0, 0, false);
-  addMesh(goggleBotRim, matGold, headGroup, 0, 0, 0, false);
+  addMesh(goggleTopRim, matHelmetTrim, headGroup, 0, 0, 0, false);
+  addMesh(goggleBotRim, matHelmetTrim, headGroup, 0, 0, 0, false);
 
   // Expressive heroic pelican eyes visible right behind the cyan goggles!
   for (const side of [-1, 1]) {
     // Gold orbital eye ring
-    const ring = addMesh(new T.TorusGeometry(0.028, 0.0055, 8, 16), matGold, headGroup, side * 0.064, 0.044, -0.082, false);
+    const ring = addMesh(new T.TorusGeometry(0.028, 0.0055, 8, 16), matHelmetTrim, headGroup, side * 0.064, 0.044, -0.082, false);
     ring.rotation.y = side * 0.42;
     // Sharp dark pupil/iris + crisp anime white glint
     const iris = addMesh(new T.SphereGeometry(0.021, 12, 10), matEyeIris, headGroup, side * 0.068, 0.044, -0.088, false);
@@ -1525,7 +1650,7 @@ export function createPelicanBike(scene, fxScene, u) {
   // Decorative side knot & gold clasp
   const knot = addMesh(new T.SphereGeometry(0.044, 12, 10), matScarf, scarfCollarGroup, -0.095, -0.005, 0.085);
   knot.scale.set(1.1, 0.85, 1.15);
-  addMesh(new T.TorusGeometry(0.028, 0.007, 8, 16), matGold, scarfCollarGroup, -0.098, -0.005, 0.092, false);
+  addMesh(new T.TorusGeometry(0.028, 0.007, 8, 16), matRiderTrim, scarfCollarGroup, -0.098, -0.005, 0.092, false);
 
   function createScarfTail(segs = 14) {
     const pos = new Float32Array((segs + 1) * 6);
@@ -1609,13 +1734,13 @@ export function createPelicanBike(scene, fxScene, u) {
     addMesh(createTaperedTube([
       [-side * .022, .015, .046], [-side * .047, .006, .035],
       [-side * .052, -.022, .027], [-side * .041, -.036, .005], [-side * .031, -.033, -.009]
-    ], t => lerp(.019, .012, t), 16, 12), matHelmet, palm);
+    ], t => lerp(.019, .012, t), 16, 12), matGloveAccent, palm);
     cushion(palm, matTank, side * .009, .047, .031, .038, .009, .022).rotation.x = .29;
     for (const s of [-1, 1]) {
       addMesh(createTaperedTube([
         [.009 * side + s * .021, .058, .021], [.012 * side + s * .011, .056, .032],
         [.014 * side, .052, .041]
-      ], () => .0026, 6, 6), matGold, palm);
+      ], () => .0026, 6, 6), matRiderTrim, palm);
     }
 
     // Perch clamps the inboard end of the rubber. A short dogleg puts the
@@ -1623,11 +1748,11 @@ export function createPelicanBike(scene, fxScene, u) {
     const pivotX = -side * .080;
     lever.position.set(pivotX, 0, -.055);
     cushion(grip, matCarbon, pivotX, 0, -.021, .016, .018, .044);
-    addMesh(new T.CylinderGeometry(.009, .009, .039, 8), matGold, grip, pivotX, 0, -.055);
+    addMesh(new T.CylinderGeometry(.009, .009, .039, 8), matBikeAccent, grip, pivotX, 0, -.055);
     addMesh(createTaperedTube([
       [0, 0, 0], [side * .035, 0, -.011], [side * .084, 0, -.011], [side * .144, .002, -.007]
-    ], t => lerp(.007, .005, t), 16, 10), matGold, lever);
-    cushion(lever, matGold, side * .144, .002, -.007, .009, .009, .009);
+    ], t => lerp(.007, .005, t), 16, 10), matBikeAccent, lever);
+    cushion(lever, matBikeAccent, side * .144, .002, -.007, .009, .009, .009);
 
     for (let f = 0; f < 4; f++) {
       const hook = side < 0 && f < 2;
@@ -1641,9 +1766,9 @@ export function createPelicanBike(scene, fxScene, u) {
       ];
       const finger = createTaperedTube(path, t => lerp(.013, .010, t), 18, 12);
       if (hook) finger.translate(-pivotX, 0, .055);
-      addMesh(finger, matHelmet, hook ? lever : palm);
+      addMesh(finger, matGloveAccent, hook ? lever : palm);
       cushion(palm, matCarbon, x, .049, -.005, .0125, .010, .019);
-      cushion(palm, matGold, x, .055, -.006, .009, .006, .013);
+      cushion(palm, matRiderTrim, x, .055, -.006, .009, .006, .013);
     }
 
     // Layered feather vanes emerging from a flared, double-bound wrist guard.
@@ -1660,9 +1785,9 @@ export function createPelicanBike(scene, fxScene, u) {
     addMesh(createLoftGeometry([
       { z: .263, rx: .048, ry: .061, y: -.009 }, { z: .280, rx: .050, ry: .060, y: -.008 },
       { z: .319, rx: .045, ry: .045 }, { z: .346, rx: .039, ry: .039 }
-    ]), matHelmet, gauntlet);
+    ]), matGloveAccent, gauntlet);
     for (const z of [.276, .324]) {
-      const binding = addMesh(new T.TorusGeometry(.045, .004, 8, 24), matGold, gauntlet, 0, z < .3 ? -.008 : 0, z);
+      const binding = addMesh(new T.TorusGeometry(.045, .004, 8, 24), matRiderTrim, gauntlet, 0, z < .3 ? -.008 : 0, z);
       if (z < .3) binding.scale.set(1.1, 1.34, 1);
     }
     return { palm, lever, wrist, gauntlet };
@@ -1688,9 +1813,9 @@ export function createPelicanBike(scene, fxScene, u) {
     }
     // Deep-teal moto glove + gold knuckle armor guard
     addMesh(gloveGeo, matVest, gloveGroup);
-    const knuckle = addMesh(new T.BoxGeometry(0.058, 0.016, 0.034), matGold, gloveGroup, 0, 0.038, 0.01, false);
+    const knuckle = addMesh(new T.BoxGeometry(0.058, 0.016, 0.034), matRiderTrim, gloveGroup, 0, 0.038, 0.01, false);
     knuckle.rotation.x = 0.22;
-    const cuff = addMesh(new T.TorusGeometry(0.036, 0.007, 6, 14), matGold, gloveGroup, 0, 0, -0.045, false);
+    const cuff = addMesh(new T.TorusGeometry(0.036, 0.007, 6, 14), matRiderTrim, gloveGroup, 0, 0, -0.045, false);
     cuff.scale.set(1.05, 0.95, 1);
     const hand = buildGripHand(gripTargets[i], forearmGroup, side);
     wings.push({ side, upperGroup, forearmGroup, gloveGroup, ...hand });
@@ -1699,6 +1824,8 @@ export function createPelicanBike(scene, fxScene, u) {
   // --- Racing Bent Legs, Gold Knee Armor & Iconic 3-Toed Gold-Armored Webbed Boots ---
   const legsGroup = new T.Group();
   bodyGroup.add(legsGroup);
+  const boots = new T.Group();
+  legsGroup.add(boots);
   const webbedFootGeo = createWebbedFootGeometry();
   const shinGuardGeo = createLoftGeometry([
     { x: 0, y: 0, z: 0, rx: 0.052, ry: 0.054, pitch: Math.PI * 0.5 },
@@ -1721,7 +1848,7 @@ export function createPelicanBike(scene, fxScene, u) {
     }, 18, 10), matLegs, legsGroup);
 
     // Sculpted gold racing knee slider / armor guard
-    const knee = addMesh(new T.SphereGeometry(0.058, 12, 10), matGold, legsGroup, side * 0.268, 0.585, -0.032);
+    const knee = addMesh(new T.SphereGeometry(0.058, 12, 10), matRiderTrim, legsGroup, side * 0.268, 0.585, -0.032);
     knee.scale.set(0.75, 1.05, 1.18);
     knee.rotation.y = side * -0.25;
 
@@ -1730,28 +1857,28 @@ export function createPelicanBike(scene, fxScene, u) {
     bootGroup.position.set(side * 0.218, 0.388, 0.242);
     bootGroup.rotation.y = side * -0.14;
     bootGroup.rotation.x = 0.12;
-    legsGroup.add(bootGroup);
+    boots.add(bootGroup);
     addMesh(webbedFootGeo, matWebBoot, bootGroup, 0, -0.012, -0.025);
     const cuff = addMesh(shinGuardGeo, matWebBoot, bootGroup, 0, 0.005, 0.015);
     cuff.rotation.x = -0.38;
     // Gold ankle armor strap & toe claw accents
-    const ankleBand = addMesh(new T.TorusGeometry(0.054, 0.0085, 6, 16), matGold, bootGroup, 0, 0.048, 0.002, false);
+    const ankleBand = addMesh(new T.TorusGeometry(0.054, 0.0085, 6, 16), matRiderTrim, bootGroup, 0, 0.048, 0.002, false);
     ankleBand.rotation.x = Math.PI * 0.5 - 0.35;
     for (const toeX of [-0.082, 0, 0.082]) {
       const toeZ = toeX === 0 ? -0.185 : -0.16;
-      const claw = addMesh(new T.ConeGeometry(0.011, 0.032, 6), matGold, bootGroup, toeX, 0.012, toeZ, false);
+      const claw = addMesh(new T.ConeGeometry(0.011, 0.032, 6), matRiderTrim, bootGroup, toeX, 0.012, toeZ, false);
       claw.rotation.x = -Math.PI * 0.55;
     }
   }
 
   // Bake static meshes within each rigid articulated sub-group into minimal draw calls & dispose temp geos!
   const rigidGroups = [
-    leanPivot, steerTurn, cockpit, risers, standardLevers, frontAxleMount, frontWheel, rearWheel,
-    bodyGroup, torsoGroup, tailTuftGroup, headGroup, scarfCollarGroup, ...gripTargets,
+    leanPivot, dashGroup, ...Object.values(addonGroups), steerTurn, cockpit, risers, standardLevers, frontAxleMount, frontWheel, rearWheel,
+    bodyGroup, boots, torsoGroup, tailTuftGroup, headGroup, scarfCollarGroup, ...gripTargets,
     ...wings.flatMap(w => [w.upperGroup, w.forearmGroup, w.gloveGroup, w.gauntlet, w.palm, w.lever])
   ];
   const articulatedStops = new Set([
-    ...rigidGroups, steerPivot, riderGroup, scarfTailLong.mesh, scarfTailShort.mesh, neckMesh, pouchMesh
+    ...rigidGroups, helmetAddonRoot, dashScreen, fpWindshieldFrame, steerPivot, riderGroup, scarfTailLong.mesh, scarfTailShort.mesh, neckMesh, pouchMesh
   ]);
   const tempSourceGeos = new Set();
   for (const grp of rigidGroups) {
@@ -1765,9 +1892,12 @@ export function createPelicanBike(scene, fxScene, u) {
 
   // --- A. Windshield & Helmet Goggles Reflective Glass (fxBody / fxHead) ---
   const matWindshield = createTintGlassFXMaterial(u, { tint: '#28bfa8', edge: '#c6fff6', opacity: 0.24, fresnelPower: 2.3, streak: 0.48, softSpan: 0.018 });
-  const windshieldFX = new T.Mesh(createWindshieldGeometry(), matWindshield);
+  const windshieldGroup = new T.Group();
+  windshieldGroup.name = 'windshieldGroup';
+  fxBody.add(windshieldGroup);
+  const windshieldFX = new T.Mesh(glassGeometry, matWindshield);
   windshieldFX.renderOrder = 3;
-  fxBody.add(windshieldFX);
+  windshieldGroup.add(windshieldFX);
 
   const matGoggles = createTintGlassFXMaterial(u, { tint: '#38e8d8', edge: '#d8ffff', opacity: 0.26, fresnelPower: 2.1, streak: 0.58, softSpan: 0.014 });
   const gogglesFX = new T.Mesh(createGoggleLensGeometry(), matGoggles);
@@ -1854,8 +1984,14 @@ vec4 burn(){
     const burner = new T.Mesh(flameGeo, createAfterburnerFXMaterial(u, idx * Math.PI));
     burner.renderOrder = 4;
     burner.frustumCulled = false;
-    fxBody.add(mesh, burner);
-    return { mesh, mat, burner, nozzleMount: entry.nozzleMount, canGroup: entry.canGroup, side: entry.side };
+    // The exhaust is rigid. Mirror its local transform once into the FX scene;
+    // fxBody already follows the lean pivot on every pose and recenter.
+    const mount = new T.Group();
+    mount.matrixAutoUpdate = false;
+    mount.matrix.multiplyMatrices(entry.canGroup.matrix, entry.nozzleMount.matrix);
+    mount.add(mesh, burner);
+    fxBody.add(mount);
+    return { mesh, mat, burner, mount, side: entry.side };
   });
 
   const embers = createBurnParticles(u);
@@ -2157,9 +2293,6 @@ void main(){
   const tmpAcross = new T.Vector3();
   const tmpAlong = new T.Vector3();
   const tmpPrevPt = new T.Vector3();
-  const tmpNozzlePos = new T.Vector3();
-  const tmpNozzleQuat = new T.Quaternion();
-  const tmpScale = new T.Vector3();
   const tmpMat = new T.Matrix4();
   const tmpScarfAnchor = new T.Vector3();
   const SCARF_LONG_LOCAL = new T.Vector3(-0.098, 0.018, 0.105);
@@ -2411,7 +2544,7 @@ void main(){
     for (let i = 0; i < 2; i++) {
       const w = wings[i];
       if (firstPerson) {
-        tmpShoulder.set(w.side * .29, 1.20 - .035 * tuck, .195);
+        tmpShoulder.set(w.side * .29, 1.20 - .035 * tuck, .215);
         tmpHand.setFromMatrixPosition(w.wrist.matrixWorld);
         tmpPole.set(w.side * .64, -.83, .14);
       } else {
@@ -2826,9 +2959,10 @@ void main(){
     const thrust = u.uOverloadThrust.value, thrustPulse = u.uOverloadThrustPulse.value;
     const lit = burn > .001;
     const ringLeft = Math.max(pulseLeft, thrustPulse);
-    vapor.visible = !firstPerson && speedKmh > 260 && burn < .999;
-    cyclone.visible = embers.visible = lit && !firstPerson;
-    shock.visible = ringLeft > .001 && !firstPerson;
+    const classic = pelicanHead.visible;
+    vapor.visible = classic && !firstPerson && speedKmh > 260 && burn < .999;
+    cyclone.visible = embers.visible = classic && lit && !firstPerson;
+    shock.visible = classic && ringLeft > .001 && !firstPerson;
     shock.position.set(0, .89, .94 + (1 - ringLeft) * (pulseLeft >= thrustPulse ? 1.15 : 1.45));
     shock.scale.setScalar(.32 + (1 - ringLeft) * (pulseLeft >= thrustPulse ? 2.22 : 1.75));
     matRotor.uniforms.uGlow.value = 3.6 * u.uOverloadBrake.value * burn;
@@ -2856,9 +2990,8 @@ void main(){
     // Taillight glows steady coral-red and rockets into intense HDR brake flare when braking!
     matTailLight.uniforms.uGlow.value = braking ? 7.8 : (2.1 + 1.1 * lamps + 0.6 * turbo);
 
-    // Dual 3D Ghostfire exhaust flames positioned directly at nozzle mouths in leanPivot space
-    leanPivot.updateMatrixWorld(true);
-    invLeanMat.copy(leanPivot.matrixWorld).invert();
+    // Street jets are animated independently in the kit's FX material.
+    if (!classic) return;
     const cruise = clamp(speedKmh / 160, 0, 1);
     const spool = smoothstep(146, 172, speedKmh);
     const rush = smoothstep(160, 220, speedKmh);
@@ -2872,17 +3005,11 @@ void main(){
 
     for (let i = 0; i < flameEntries.length; i++) {
       const f = flameEntries[i];
-      tmpMat.multiplyMatrices(invLeanMat, f.nozzleMount.matrixWorld);
-      tmpMat.decompose(tmpNozzlePos, tmpNozzleQuat, tmpScale);
-      f.mesh.position.copy(tmpNozzlePos);
-      f.mesh.quaternion.copy(tmpNozzleQuat);
       f.mesh.scale.set(flameRad, flameRad, Math.max(0.08, flameLen));
       f.mat.uniforms.uTurbo.value = turbo;
       f.mat.uniforms.uIntensity.value = flameIntensity * (1 - burn * .88);
       f.burner.visible = lit;
       if (lit) {
-        f.burner.position.copy(tmpNozzlePos);
-        f.burner.quaternion.copy(tmpNozzleQuat);
         const radius = 1.55 + .55 * burn + .4 * pulseLeft;
         const plume = 1.15 + 1.14 * speedNorm + .54 * od + .31 * pulseLeft;
         f.burner.scale.set(radius, radius, plume * (1 - .47 * u.uOverloadBrake.value));
@@ -2893,6 +3020,68 @@ void main(){
   // =========================================================================
   // 5. PUBLIC API: setPose, update, recenter, getState, dispose
   // =========================================================================
+
+  let liveryId = 'emerald', helmetSkinId = 'classic';
+  const dash = matDashScreen.uniforms;
+  let streetKit = null;
+  const pelicanHead = new T.Group();
+  pelicanHead.add(...headGroup.children);
+  headGroup.add(pelicanHead);
+  function setCustomization(base, skin, equipped) {
+    if (equipped && !streetKit) {
+      streetKit = createStreetKit({ u, headGroup, bodyGroup, torsoGroup, leanPivot, fxBody, outlets: flameEntries, cel,
+        addMesh, createLoftGeometry, createTaperedTube, bakeStaticSubtree });
+    }
+    streetKit?.setVisible(equipped);
+    boots.visible = pelicanHead.visible = tailTuftGroup.visible = gogglesFX.visible = !equipped;
+    liveryId = base.id;
+    helmetSkinId = skin.id;
+    const paint = equipped ? LAOSJI : base;
+    const stock = paint.id === 'emerald';
+    matFairing.uniforms.uBase.value.set(paint.fairing);
+    matTank.uniforms.uBase.value.set(paint.tank);
+    matBikeAccent.uniforms.uBase.value.set(paint.accent);
+    matRim.uniforms.uBase.value.set(paint.rim);
+    matNeonRim.uniforms.uBase.value.set(paint.neonBase);
+    matNeonRim.uniforms.uEmission.value.set(stock ? '#30ffe2' : paint.neon);
+    matNeonChassis.uniforms.uBase.value.set(stock ? '#88ffee' : paint.neonBase);
+    matNeonChassis.uniforms.uEmission.value.set(paint.neon);
+    dash.uPrimary.value.set(paint.neon);
+    dash.uSecondary.value.set(paint.accent);
+    matWindshield.uniforms.uTint.value.set(paint.windshieldTint);
+    matWindshield.uniforms.uEdge.value.set(paint.windshieldEdge);
+    matVest.uniforms.uBase.value.set(paint.vest);
+    matLegs.uniforms.uBase.value.set(paint.legs);
+    matGloveAccent.uniforms.uBase.value.set(paint.glove);
+    matRiderTrim.uniforms.uBase.value.set(paint.accent);
+    jadePool.set(paint.neon);
+    for (let i = 0; i < flameEntries.length; i++) {
+      const entry = flameEntries[i];
+      entry.mesh.visible = !equipped;
+      entry.burner.visible = !equipped && u.uOverload.value > .001;
+      if (equipped) continue;
+      const { uFlameOuter, uFlameTurbo } = entry.mat.uniforms;
+      // Factory plasma was authored directly in linear HDR rather than sRGB.
+      if (stock) {
+        uFlameOuter.value.setRGB(.04, 1.35, 1.15);
+        uFlameTurbo.value.setRGB(.12, 2.45, 2.15);
+      } else {
+        uFlameOuter.value.set(paint.flameOuter).multiplyScalar(1.35);
+        uFlameTurbo.value.set(paint.flameTurbo).multiplyScalar(2.45);
+      }
+    }
+    matHelmet.uniforms.uBase.value.set(skin.shell);
+    matHelmetTrim.uniforms.uBase.value.set(skin.trim);
+    matHelmetGlow.uniforms.uBase.value.set(skin.edge);
+    matHelmetGlow.uniforms.uEmission.value.set(skin.goggles);
+    matGoggles.uniforms.uTint.value.set(skin.goggles);
+    matGoggles.uniforms.uEdge.value.set(skin.edge);
+    matScarf.uniforms.uBase.value.set(equipped ? LAOSJI.scarf : skin.scarf);
+    for (let i = 0; i < addonKeys.length; i++) {
+      const key = addonKeys[i];
+      addonGroups[key].visible = key === skin.addon;
+    }
+  }
 
   function setVisible(visible) {
     root.visible = fxGround.visible = fxBody.visible = visible;
@@ -2917,8 +3106,19 @@ void main(){
     streakGeo.setDrawRange(start, streakIdx.length - start);
     risers.visible = !!enabled;
     // Lift the clip-ons clear of the tank without moving the steering axis or wheel.
-    if (enabled) cockpit.position.set(0, .14, -.06);
-    else cockpit.position.set(0, 0, 0);
+    cockpit.position.set(0, enabled ? .115 : 0, 0);
+    fpWindshieldFrame.visible = firstPerson;
+    if (enabled) {
+      dashGroup.position.set(0, 1.105, -.466);
+      dashGroup.rotation.x = -.28;
+      windshieldGroup.position.copy(glassOffset);
+      windshieldGroup.scale.copy(glassScale);
+    } else {
+      dashGroup.position.set(0, 1.007, -.545);
+      dashGroup.rotation.x = -.36;
+      windshieldGroup.position.set(0, 0, 0);
+      windshieldGroup.scale.set(1, 1, 1);
+    }
     updateWingsIK();
     syncFXMatrices();
   }
@@ -2939,12 +3139,21 @@ void main(){
     syncFXMatrices();
   }
 
-  function update(dt, time, speedKmh, laneVelocity = 0, braking = false, weatherState = null, throttling = false) {
+  function update(dt, time, speedKmh, laneVelocity = 0, braking = false, weatherState = null, throttling = false, telemetry = null) {
     const safeDt = Math.max(0, Number.isFinite(dt) ? dt : 0);
     const safeSpeed = clamp(Number.isFinite(speedKmh) ? speedKmh : 0, 0, 1200);
     const safeLat = Number.isFinite(laneVelocity) ? laneVelocity : 0;
     const windVal = weatherState?.wind ?? 0.2;
     lastSpeed = safeSpeed;
+    const rpm = Number.isFinite(telemetry?.rpmNorm) ? telemetry.rpmNorm : .12 + safeSpeed / 250;
+    const gear = Number.isFinite(telemetry?.gear) ? telemetry.gear : 1 + Math.floor(safeSpeed / 36);
+    const stacks = Number.isFinite(telemetry?.overdriveStacks) ? telemetry.overdriveStacks : (safeSpeed - 220) / 10;
+    const response = safeDt ? 1 - Math.exp(-safeDt * 18) : 1;
+    dash.uKmh.value = safeSpeed;
+    dash.uBrake.value = braking ? 1 : 0;
+    dash.uRpmNorm.value = lerp(dash.uRpmNorm.value, clamp(rpm, 0, 1), response);
+    dash.uGearNorm.value = clamp((gear - 1) / 6, 0, 1);
+    dash.uOdStacks.value = lerp(dash.uOdStacks.value, clamp(stacks / 13, 0, 1), response);
 
     // 1. Wheel spin strictly matches road linear speed v / R
     if (safeDt > 0) {
@@ -2971,7 +3180,8 @@ void main(){
     // 3. Dynamic 3D cubic Bezier neck + head alignment + wind-fluttering throat pouch
     const lookYaw = clamp(-smoothLaneVel * 0.45, -0.55, 0.55);
     updateNeckGeometry(tuck, lookYaw);
-    updatePouchFlutter(time, safeSpeed, windVal);
+    if (pelicanHead.visible) updatePouchFlutter(time, safeSpeed, windVal);
+    else streetKit.update(time, tuck, firstPerson, safeSpeed, safeDt, throttling, braking);
 
     // 4. Dual coral-red silk scarf ribbons anchored cleanly on the rotated collar knot
     scarfCollarGroup.updateMatrix();
@@ -2990,7 +3200,6 @@ void main(){
 
     // 5. Articulate the controls before solving to the moving wrist sockets.
     if (safeDt > 0) {
-      const response = 1 - Math.exp(-18 * safeDt);
       brakePull = lerp(brakePull, braking ? .145 : 0, response);
       throttleTwist = lerp(throttleTwist, throttling && !braking ? .19 : 0, response);
       wings[0].lever.rotation.y = brakePull;
@@ -3016,6 +3225,7 @@ void main(){
 
   function getState() {
     return {
+      liveryId, helmetSkinId,
       tuck,
       sparkMode,
       headlightMode,
@@ -3027,6 +3237,7 @@ void main(){
   }
 
   function dispose() {
+    streetKit?.dispose();
     scene.remove(root);
     fxScene.remove(fxGround, fxBody, fxHead);
     const geos = new Set();
@@ -3047,6 +3258,7 @@ void main(){
   }
 
   // Initialize dynamic geometry once so frame 0 has valid finite vertices & normals.
+  setFirstPerson(false);
   update(0, 0, 90, 0, false, null);
 
   return {
@@ -3055,6 +3267,7 @@ void main(){
     fxBody,
     fxHead,
     setFirstPerson,
+    setCustomization,
     setVisible,
     setPose,
     update,

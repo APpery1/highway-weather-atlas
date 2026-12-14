@@ -18,7 +18,7 @@ export function raw(vertex, fragment, uniforms = {}, options = {}) {
 // Shared uniform cells, not cloned per mesh. All colours here are scene-linear.
 export function frameUniforms() {
   const u = {};
-  for (const name of ['Day','Moon','Flash','Time','Wet','Snow','Fog','Rooms','Lamps',
+  for (const name of ['Graffiti','Day','Moon','Flash','Time','Wet','Snow','Fog','Rooms','Lamps','Shelter',
     'Sunset','Wind','Rain','FallSpeed','Flakes','Typhoon','Haze','Clouds','CloudBright','SpeedNorm',
     'Overdrive','OverdrivePulse','Overload','OverloadPulse','OverloadExtreme','OverloadBrake','OverloadThrust','OverloadThrustPulse']) {
     u['u'+name] = uniform(0);
@@ -212,6 +212,77 @@ void main(){
 }
 const uvVertex=meshVertex.replace('out vec3 vWorld','in vec2 uv;out vec2 vUv;out vec3 vWorld')
   .replace('vWorld=w.xyz','vUv=uv;vWorld=w.xyz');
+
+// Emissive instrument face in panel UV space, independent of the rotating bars.
+export function createDashScreenMRTMaterial(u) {
+  return raw(uvVertex,precision+mrtOutputs+`
+in vec2 vUv;
+uniform vec3 uPrimary,uSecondary;
+uniform float uTime,uRpmNorm,uGearNorm,uOdStacks,uKmh,uBrake,uOverload,uOverloadBrake;
+float band(float d,float radius,float aa){float w=max(aa,1e-5);return 1.-smoothstep(radius-w,radius+w,abs(d));}
+float blocks(float x,float n,float aa){
+  return band(x-.5,.5,aa)*band(fract(x*n)-.5,.407,min(aa*n,.4));
+}
+// Seven strokes, clockwise from the top, then the centre crossbar.
+float digit(vec2 p,int number,float aa){
+  const int masks[10]=int[10](63,6,91,79,102,109,125,7,127,111);
+  int mask=masks[clamp(number,0,9)];
+  vec2 q=abs(p);
+  int horizontal=q.y<.5?64:(p.y>0.?1:8);
+  int vertical=p.x>0.?(p.y>0.?2:4):(p.y>0.?32:16);
+  float h=length(vec2(max(q.x-.37,0.),min(q.y,abs(q.y-1.))));
+  float v=length(vec2(q.x-.5,max(abs(q.y-.5)-.36,0.)));
+  return band(min((mask&horizontal)!=0?h:4.,(mask&vertical)!=0?v:4.),.14,aa);
+}
+void main(){
+  vec2 uv=vUv,px=max(fwidth(uv),vec2(.00001));
+  vec2 grid=uv*vec2(20.,9.);
+  vec2 lines=(1.-smoothstep(vec2(.01),vec2(.12),abs(fract(grid)-.5)))*(1.-smoothstep(.12,.5,fwidth(grid)));
+  float scan=sin(uv.y*201.06)*(1.-smoothstep(.2,.5,px.y*32.));
+  vec3 c=vec3(.004,.012,.023)+uPrimary*(.011+.02*max(lines.x,lines.y)+.005*scan);
+  c+=.042*smoothstep(.58,.61,uv.y+.23*uv.x);
+  float blink=.5+.5*sin(uTime*23.);
+  float hot=step(.1,uOverload);
+  vec3 red=vec3(1.,.018,.044);
+  vec3 ink=mix(uPrimary,red,hot);
+  float x=(uv.x-.045)/.91;
+  float bend=max(1.-2.45*x,0.);
+  float arc=uv.y-.88+.29*bend*bend;
+  float rev=blocks(x,25.,px.x)*band(arc,.065,fwidth(arc));
+  vec3 ramp=mix(uPrimary,vec3(1.,.52,.025),smoothstep(.55,.78,x));
+  ramp=mix(ramp,red*(1.+blink*step(.91,uRpmNorm)),smoothstep(.8,.92,x));
+  c+=rev*mix(ramp,red*(1.6+blink),hot)*(.12+1.08*(1.-smoothstep(uRpmNorm-.01,uRpmNorm+.01,x)));
+  float charge=clamp(uOdStacks*13.-floor(x*13.),0.,1.);
+  c+=blocks(x,13.,px.x)*band(uv.y-.103,.047,px.y)*mix(uSecondary,red,hot)*(.14+1.5*charge);
+
+  vec2 p=(uv-vec2(.50,.482))*vec2(11.8,5.35);
+  p.x-=.13*p.y;
+  float aa=max(px.x*11.8,px.y*5.35)*.66;
+  int kmh=max(0,int(uKmh+.5));
+  // Centre the active digits between the waveform and the gear indicator.
+  if(kmh<10) p.x+=1.56;
+  else if(kmh<100) p.x+=.78;
+  else if(kmh>=1000) p.x-=.78;
+  float speed=digit(p-vec2(1.56,0.),kmh%10,aa);
+  if(kmh>=10) speed+=digit(p,(kmh/10)%10,aa);
+  if(kmh>=100) speed+=digit(p+vec2(1.56,0.),(kmh/100)%10,aa);
+  if(kmh>=1000) speed+=digit(p+vec2(3.12,0.),(kmh/1000)%10,aa);
+  c+=speed*(vec3(1.1,1.27,1.36)+.35*ink);
+  vec2 gear=(uv-vec2(.846,.49))*vec2(17.,8.);
+  c+=uSecondary*digit(gear,1+int(6.*uGearNorm+.5),aa*1.45)*1.55;
+  c+=ink*band(abs(gear.y)-1.61,.09,px.y*8.)*band(gear.x,.92,px.x*17.);
+  float pulse=uv.x-.155;
+  float wave=uv.y-.32-.105*sin(103.*pulse)*exp(-700.*pulse*pulse);
+  c+=ink*band(wave,.014,fwidth(wave)) * band(pulse,.102,px.x);
+  float chase=uv.x+.19*abs(uv.y-.504);
+  c+=ink*blocks((chase-.11)*8.,3.,8.*px.x)*band(uv.y-.504,.073,px.y)*(.6+.4*sin(uTime*9.));
+  float edge=min(min(uv.x,1.-uv.x)*2.2,min(uv.y,1.-uv.y));
+  c+=band(edge,.029,px.y)*mix(.26*ink,red*(.85+1.3*blink),max(uBrake,uOverloadBrake));
+  pc_fragColor=vec4(clamp(c,0.,2.2+hot),1.);
+  gAux=vec4(.86,0.,1.,1.);
+}`, { ...u, uPrimary:uniform(new T.Color('#24ffda')), uSecondary:uniform(new T.Color('#e5b864')),
+    uRpmNorm:uniform(0), uGearNorm:uniform(0), uOdStacks:uniform(0), uKmh:uniform(0), uBrake:uniform(0) });
+}
 export function createPainterlyBuildingMRTMaterial(u){
   const vertex=uvVertex.replace('in vec2 uv;', 'in vec2 uv;in vec4 aMeta;flat out vec4 vMeta;')
     .replace('vUv=uv;', 'vUv=uv;vMeta=aMeta;');
@@ -423,7 +494,7 @@ float eyeZ(float z){return uClip.x*uClip.y/max(1e-6,uClip.y-z*(uClip.y-uClip.x))
 float softVisibility(float span){
   float gap=eyeZ(textureLod(tSceneDepth,gl_FragCoord.xy/max(uResolution,vec2(1.)),0.0).r)-eyeZ(gl_FragCoord.z);
   if(gap<=0.) discard;
-  return smoothstep(0.,span,gap);
+  return smoothstep(0.,max(1e-5,span),gap);
 }`;
 
 export function createObstructionLights(u){
@@ -520,9 +591,9 @@ void main(){
   vec3 n=normalize(vNormal)*(gl_FrontFacing?1.:-1.);
   vec3 eye=normalize(cameraPosition-vWorld);
   float ndv=clamp(abs(dot(n,eye)),0.,1.);
-  float fres=pow(1.-ndv,uFresnel);
+  float fres=pow(max(1.-ndv,1e-6),uFresnel);
   vec3 halfDir=normalize(eye+uLight);
-  float spec=smoothstep(.86,.94,dot(n,halfDir))*1.15+pow(max(dot(n,halfDir),0.),42.)*.55;
+  float spec=smoothstep(.86,.94,dot(n,halfDir))*1.15+pow(max(dot(n,halfDir),1e-6),42.)*.55;
   // Diagonal anime specular band gliding softly across the curved visor/windshield.
   float diag=vUv.x*1.35+vUv.y*.75-sin(uTime*.35)*.06;
   float gloss=(smoothstep(.44,.52,diag)-smoothstep(.56,.64,diag))*.72
@@ -608,6 +679,7 @@ void main(){
 in vec2 vUv;in vec3 vWorld,vNormal;
 uniform vec3 cameraPosition;
 uniform float uTime,uTurbo,uIntensity,uPhase,uOverdrive,uOverdrivePulse,uOverload;
+uniform vec3 uFlameOuter,uFlameTurbo;
 out vec4 result;
 void main(){
   if(uIntensity<=.01) discard;
@@ -619,7 +691,7 @@ void main(){
   float streak=.72+.28*sin(vUv.x*18.84956+sin(t*11.-uTime*29.+uPhase)*1.8);
   float tongue=smoothstep(0.,.06,t)*pow(max(1.-t,1e-6),1.25-.35*uTurbo);
   float coreMask=(1.-smoothstep(.04,.65,t))*pow(max(body,1e-6),1.3);
-  vec3 outerCol=mix(vec3(.04,1.35,1.15),vec3(.12,2.45,2.15),uTurbo);
+  vec3 outerCol=mix(uFlameOuter,uFlameTurbo,uTurbo);
   vec3 coreCol=vec3(2.3,3.7,4.5);
   float stage=smoothstep(0.,.38,uOverdrive);
   float cell=t*(4.+2.*uOverdrive);
@@ -636,7 +708,8 @@ void main(){
   float alpha=clamp(body*tongue*(.48+.48*uIntensity)*streak,0.,1.)*(1.-.88*uOverload)*softVisibility(.08);
   if(alpha<=.001) discard;
   result=vec4(clamp(col,0.,9.),alpha);
-}`, { ...u, uTurbo:uniform(0), uIntensity:uniform(.4), uPhase:uniform(phase) },
+}`, { ...u, uTurbo:uniform(0), uIntensity:uniform(.4), uPhase:uniform(phase),
+    uFlameOuter:uniform(new T.Color(.04,1.35,1.15)), uFlameTurbo:uniform(new T.Color(.12,2.45,2.15)) },
   { transparent:true, depthWrite:false, depthTest:false, blending:T.AdditiveBlending, side:T.DoubleSide });
 }
 

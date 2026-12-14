@@ -11,6 +11,7 @@ const designs=[
   {type:'van',length:5.40,width:2.04,height:2.48,r:.38,front:-1.81,rear:1.61}
 ];
 const SLOTS=14;
+const ROW_SPAN=36,FAST_KMH=600,EXTRA_CARS=2;
 const NOTICE=2.0,CHANGE=.85,LOOK=1.6,SPAN=56,ALL=(1<<LANE_COUNT)-1;
 const modes={
   casual:{max:6,interval:1.4,jitter:1,slow:.4,medium:.8,ranges:[62,90,92,122,125,148]},
@@ -328,25 +329,42 @@ export function createTrafficSystem(scene,fxScene,u){
     seed=(Math.imul(seed,1664525)+1013904223)>>>0;
     return seed/4294967296;
   }
-  function nextInterval(){return rules.interval+rules.jitter*random();}
+  let capacity=rules.max;
+  function nextInterval(kmh=0){
+    const interval=rules.interval+rules.jitter*random();
+    if(rules!==modes.challenge||kmh<FAST_KMH)return interval;
+    // Two extra arrivals over a typical 420 m approach to 90 km/h traffic.
+    const approachSeconds=420*3.6/(kmh-90);
+    const mean=rules.interval+.5*rules.jitter;
+    return interval/(1+EXTRA_CARS*mean/approachSeconds);
+  }
   function release(v){
     v.active=v.car.visible=v.spot.visible=false;active--;
   }
 
-  // Share one speed-dependent reservation window across planning, movement and spawning.
+  // Keep the short row limit fixed so a sudden slowdown still leaves two lanes open.
   let wallSpan=SPAN;
+  // A signaling car reserves two lanes but counts as one vehicle. Clearing
+  // the two lowest set bits leaves a nonzero mask only for 3+ lanes.
+  function blocksRow(count,mask){
+    const rest=mask&(mask-1);
+    return count>2||(rest&(rest-1))!==0;
+  }
   // Test each possible rearmost car in a window containing the new reservation.
-  function wouldWall(s,mask){
+  function wouldWall(s,mask,self=null){
     for(let i=-1;i<slots.length;i++){
       if(i>=0&&!slots[i].active)continue;
       const start=i<0?s:slots[i].s;
       if(start>s||s-start>wallSpan)continue;
-      let lanes=mask;
+      const checkRow=rules===modes.challenge&&s-start<=ROW_SPAN;
+      let lanes=mask,row=mask,count=1;
       for(let j=0;j<slots.length;j++){
         const b=slots[j];
-        if(b.active&&b.s>=start&&b.s-start<=wallSpan)lanes|=b.mask;
+        if(!b.active||b===self||b.s<start||b.s-start>wallSpan)continue;
+        lanes|=b.mask;
+        if(checkRow&&b.s-start<=ROW_SPAN){row|=b.mask;count++;}
       }
-      if(lanes===ALL)return true;
+      if(lanes===ALL||(checkRow&&blocksRow(count,row)))return true;
     }
     return false;
   }
@@ -364,25 +382,41 @@ export function createTrafficSystem(scene,fxScene,u){
     fleet.fit(v,index,Math.floor(random()*paints.length));
     return v.slot;
   }
-  function reset(mode='casual',s=0){
+  function reset(mode='casual',s=0,playerLane=1){
     if(mode!=='casual'&&mode!=='challenge')throw new RangeError('Invalid mode');
     for(let i=0;i<slots.length;i++)if(slots[i].active)release(slots[i]);
-    wallSpan=SPAN;rules=modes[mode];avoidances=steady=0;seed=83617;
+    wallSpan=SPAN;rules=modes[mode];capacity=rules.max;avoidances=steady=0;
+    seed=rules===modes.challenge?(Math.random()*4294967296)>>>0:83617;
     if(rules===modes.casual){
       place(s+26,2,83,0);place(s+53,0,139,2);
       place(s+83,0,89,1);place(s+130,3,70,3);
     }else{
-      place(s+29,2,54,3);place(s+45,0,158,2);place(s+66,3,72,1);
-      place(s+86,0,68,1);place(s+111,1,150,2);place(s+128,3,48,3);
-      place(s+151,1,62,1);place(s+174,2,104,0);
+      let distance=34+random()*12;
+      for(let i=0;i<8;i++){
+        spawn(s,0,0,distance,playerLane);
+        distance+=19+random()*8;
+      }
     }
     spawnIn=nextInterval();
   }
-  function spawn(playerS,kmh,extension){
+  function spawn(playerS,kmh,extension,opening=0,playerLane=1){
     const dense=rules===modes.challenge;
     const roll=random(),band=roll<rules.slow?0:roll<rules.medium?2:4;
     const speed=T.MathUtils.lerp(rules.ranges[band],rules.ranges[band+1],random());
     const type=band===4?2:band===0&&random()<.58?3:dense&&band===0?1:random()<.5?0:1;
+    if(opening){
+      // Try every lane once, leaving the rider's immediate approach clear.
+      const first=Math.floor(random()*LANE_COUNT);
+      for(let i=0;i<LANE_COUNT;i++){
+        const lane=(first+i)%LANE_COUNT;
+        if(opening<75&&Math.abs(lane-playerLane)<.65)continue;
+        if(!wouldWall(playerS+opening,1<<lane)){
+          place(playerS+opening,lane,speed,type);
+          return;
+        }
+      }
+      return;
+    }
     const behind=speed>kmh+8&&random()<.75;
     for(let i=0;i<(dense?24:12);i++){
       const lane=band===4?Math.floor(random()*2):dense&&band===0&&i<2?2+Math.floor(random()*2):Math.floor(random()*LANE_COUNT);
@@ -406,11 +440,11 @@ export function createTrafficSystem(scene,fxScene,u){
       if(b.active&&(b.mask&bit)&&Math.abs(b.s-s)<12)release(b);
     }
     // The probe owns its requested station, but never bypasses the population or wall limits.
-    while(active>=rules.max||wouldWall(s,bit)){
+    while(active>=capacity||wouldWall(s,bit)){
       let victim=null;
       for(let i=0;i<slots.length;i++){
         const b=slots[i];
-        if(!b.active||(active<rules.max&&Math.abs(b.s-s)>wallSpan))continue;
+        if(!b.active||(active<capacity&&Math.abs(b.s-s)>wallSpan))continue;
         if(!victim||Math.abs(b.s-playerS)>Math.abs(victim.s-playerS))victim=b;
       }
       release(victim);
@@ -432,7 +466,7 @@ export function createTrafficSystem(scene,fxScene,u){
       const gap=b.s-v.s,clearance=(v.spec.length+b.spec.length)*.5+(courtesy?60:6);
       if(sweptOverlap(gap,gap+(b.v-v.v)*LOOK,0,0,clearance,0))return false;
     }
-    return !wouldWall(v.s,bit|v.mask);
+    return !wouldWall(v.s,bit|v.mask,v);
   }
   function finish(v,lane){
     v.from=v.lane=v.targetLane=lane;v.mask=1<<lane;
@@ -523,9 +557,16 @@ export function createTrafficSystem(scene,fxScene,u){
       }
       lanes|=b.mask;
       if(lanes===ALL)wall=true;
-      if(wall){
-        if(gap>=wallSpan)limit=Math.min(limit,b.s-wallSpan-.001);
-        desired=Math.min(desired,Math.max(0,b.v+(gap-wallSpan-1)/LOOK));
+      // A pair may pass side by side. Hold the third car back even when
+      // different cruising speeds bring a previously legal group together.
+      const row=rules===modes.challenge&&blocksRow(i-j+1,lanes);
+      if(wall||row){
+        const span=wall?wallSpan:ROW_SPAN;
+        // When acceleration expands the four-lane window over existing cars,
+        // preserve the 56 m minimum while the controller opens the wider gap.
+        const guard=wall&&rules===modes.challenge&&gap<span?SPAN:span;
+        if(gap>=guard)limit=Math.min(limit,b.s-guard-.001);
+        desired=Math.min(desired,Math.max(0,b.v+(gap-span-1)/LOOK));
       }
     }
     let maxDecel=11,suddenActive=false;
@@ -547,6 +588,7 @@ export function createTrafficSystem(scene,fxScene,u){
   function step(dt,playerS,playerLane,kmh){
     if(Math.abs(kmh-lastSpeed)<.05&&Math.abs(playerLane-lastLane)<.001)steady+=dt;else steady=0;
     lastSpeed=kmh;lastLane=playerLane;
+    capacity=rules===modes.challenge&&kmh>=FAST_KMH?rules.max+EXTRA_CARS:rules.max;
     wallSpan=SPAN+T.MathUtils.clamp((kmh-350)*.16,0,64);
     let n=0;
     // Stable slot priority for reservations, stable longitudinal priority for integration.
@@ -566,7 +608,7 @@ export function createTrafficSystem(scene,fxScene,u){
       if(v.s<playerS-75||v.s>far)release(v);
     }
     spawnIn-=dt;
-    if(spawnIn<=0&&active<rules.max){spawn(playerS,kmh,extension);spawnIn=nextInterval();}
+    if(spawnIn<=0&&active<capacity){spawn(playerS,kmh,extension);spawnIn=nextInterval(kmh);}
   }
   function snapshot(playerS){
     return slots.filter(v=>v.active).map(v=>({
@@ -588,5 +630,6 @@ export function createTrafficSystem(scene,fxScene,u){
   reset();
   return {slots,reset,step,spawnTrafficTest,clearRecovery,snapshot,recenter,dispose,
     present(alpha,weather){fleet.present(slots,alpha,weather);},
-    get max(){return rules.max;},get active(){return active;},get avoidances(){return avoidances;}};
+    // On deceleration retire the extra cars naturally, never pop them out in view.
+    get max(){return Math.max(capacity,active);},get active(){return active;},get avoidances(){return avoidances;}};
 }

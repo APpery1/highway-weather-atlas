@@ -17,6 +17,13 @@
         <radialGradient id="mist">
           <stop stop-color="#00E5A0" offset=".45"/><stop stop-color="#00E5A0" stop-opacity="0" offset="1"/>
         </radialGradient>
+        <symbol id="paint-can" viewBox="0 0 30 30">
+          <g stroke="var(--ink)" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round">
+            <path d="M10 24 13 11 17 9 24 11 26 15 23 28Z" fill="var(--paper)"/>
+            <path d="M18 9 19 5 24 6 23 10M13 13 26 16 24 24 11 21Z" fill="var(--orange)"/>
+            <path d="M12 5 7 2M11 8 3 8M10 11 6 14" fill="none"/>
+          </g>
+        </symbol>
         <symbol id="burst" viewBox="0 0 120 120">
           <path d="M60 3 70 21 85 8 87 28 106 23 99 42 117 47 103 60 117 73 98 78 106 97 86 92 85 112 70 99 60 117 50 99 35 112 34 92 14 97 22 78 3 73 17 60 3 47 22 42 14 23 33 28 35 8 50 21Z" fill="var(--yellow)" stroke="var(--ink)" stroke-width="3.5" stroke-linejoin="round"/>
         </symbol>
@@ -60,6 +67,7 @@
         <div id="overloadBonus" class="star" hidden><svg aria-hidden="true"><use href="#burst"/></svg><span>SCORE <b>×2</b></span></div>
       </div>
       <div id="eventBar" role="status" hidden></div>
+      <div id="rewardToast" role="status" hidden>成就达成 · 劳斯鸡<br><small>涂装工坊已解锁街头套装</small></div>
     </div>
 
     <section id="startScreen" aria-labelledby="gameTitle">
@@ -106,6 +114,10 @@
             <button type="button" id="openGuide" aria-haspopup="dialog" aria-controls="guideModal">
               <svg viewBox="0 0 28 24" aria-hidden="true"><path d="M14 6Q9 2 2 3V19Q9 18 14 22 19 18 26 19V3Q19 2 14 6V22M6 8 10 9M6 12 10 13M18 9 22 8M18 13 22 12"/></svg>
               游戏指南
+            </button>
+            <button type="button" id="openTitleGarage" aria-haspopup="dialog" aria-controls="garageModal">
+              <svg aria-hidden="true"><use href="#paint-can"/></svg>
+              涂装工坊
             </button>
             <button type="button" id="openSettings" aria-haspopup="dialog" aria-controls="pauseModal">
               <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M11 2H17L18 6 20 7 24 6 27 11 24 14V15L27 18 24 23 20 22 18 23 17 26H11L10 23 8 22 4 23 1 18 4 15V13L1 10 4 5 8 6 10 5Z"/><circle cx="14" cy="14" r="4.5"/></svg>
@@ -226,7 +238,7 @@
     </div>
 
     <footer>
-      <div class="caption">主角 <b>01</b> · <strong>鹈鹕骑手 翡翠鬼火</strong></div>
+      <div class="caption">主角 <b>01</b> · <strong id="riderCaption">鹈鹕骑手 翡翠鬼火</strong></div>
       <div class="controls">
         <span><kbd data-keys="left right"></kbd> 切道</span><span><kbd data-keys="throttle brake"></kbd> 调速</span>
         <span><kbd data-keys="overload"></kbd> 超载</span><span><kbd data-keys="camera"></kbd> 视角</span>
@@ -309,6 +321,10 @@
           </svg>
           按键设置 <small>换绑键位</small>
         </button>
+        <button id="openGarage" type="button" aria-haspopup="dialog" aria-controls="garageModal">
+          <svg aria-hidden="true"><use href="#paint-can"/></svg>
+          涂装工坊 <small id="garageSummary">翡翠鬼火 · 翡翠护镜</small>
+        </button>
         <button id="pauseRestart" type="button">重新出发</button>
         <a href="./classic-2d.html">切换到 2D</a>
       </div>
@@ -344,6 +360,47 @@
       <div class="atlas-actions">
         <button id="resetKeybinds" type="button">恢复默认按键</button>
         <button id="finishKeybinds" type="button">完成返回</button>
+      </div>
+    </dialog>
+
+    <dialog id="garageModal" class="atlas-panel" aria-labelledby="garageTitle">
+      <svg class="splash" aria-hidden="true"><use href="#spray"/></svg>
+      <div class="atlas-heading">
+        <div><small>HIGHWAY ATLAS</small><h2 id="garageTitle">涂装工坊</h2></div>
+        <button type="button" id="closeGarage" class="atlas-resume" autofocus><span>返回设置</span> <kbd>ESC</kbd></button>
+      </div>
+      <section class="reward-card" aria-labelledby="rewardName">
+        <svg viewBox="0 0 94 80" aria-hidden="true" fill="#fff6cd" stroke="#231534" stroke-linejoin="round" stroke-width="3">
+          <path fill="#ffda13" d="M3 12 34 27 28 3 56 22 89 7 76 33 93 60 63 56 74 78 17 65 24 53 0 57 14 35Z"/>
+          <path fill="#ff315b" d="M34 27C10 8 39 1 41 15 40-5 61-2 53 16 70-2 83 16 60 28L45 65Q40 85 30 71L32 50Z"/>
+          <path d="M24 43C22 13 70 10 70 43L84 37 73 52 81 55 61 59 70 68 44 64Z"/>
+          <path fill="#ff9c14" d="M38 39Q18 37 9 52L34 50 22 55 37 58 44 49Z"/>
+          <path fill="white" d="M30 32 55 34Q53 57 36 44Z"/>
+          <path d="M27 28 36 36 60 26 49 36 33 38Z" fill="#231534"/>
+          <circle cx="41" cy="40" r="4" fill="#231534"/><circle cx="40" cy="39" r="1.8" stroke="none"/>
+          <path stroke="#fb2d78" stroke-width="4" d="M50 49 46 56M57 47 52 55"/>
+          <path fill="#00efe6" d="M57 67 80 61 55 78 58 72 39 66Z"/>
+        </svg>
+        <div>
+          <h3 id="rewardName">劳斯鸡 <small id="rewardState"></small></h3>
+          <p>挑战单局最高分 <span id="rewardScore"></span></p>
+          <div class="reward-track"><i id="rewardFill"></i></div>
+        </div>
+        <button type="button" id="toggleOutfit" aria-describedby="rewardName" disabled>未解锁</button>
+      </section>
+      <div class="garage-grid">
+        <section aria-labelledby="liveryTitle">
+          <h3 id="liveryTitle">鬼火机车涂装</h3>
+          <div id="liveryList" class="paint-list"></div>
+        </section>
+        <section aria-labelledby="helmetTitle">
+          <h3 id="helmetTitle">骑手头盔皮肤</h3>
+          <div id="helmetList" class="paint-list"></div>
+        </section>
+      </div>
+      <div class="atlas-actions">
+        <button id="resetGarage" type="button">恢复默认涂装</button>
+        <button id="finishGarage" type="button">完成返回</button>
       </div>
     </dialog>
 
@@ -434,7 +491,8 @@
           <button id="settleRestart" class="settle-primary" type="button">重新开始 <kbd data-keys="restart"></kbd></button>
           <button id="settleCasual" class="settle-secondary" type="button">切换休闲</button>
         </div>
-        <p class="settle-hint">挑战模式不可复活 · 按 <kbd data-keys="restart"></kbd> 键立即重开</p>
+        <p class="settle-hint" id="settleReward" hidden>成就达成 · 劳斯鸡！前往涂装工坊装备街头套装</p>
+        <p class="settle-hint" id="settleRestart">挑战模式不可复活 · 按 <kbd data-keys="restart"></kbd> 键立即重开</p>
       </div>
     </div>
 

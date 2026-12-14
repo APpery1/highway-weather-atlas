@@ -1,4 +1,6 @@
 import { weatherKeys, weatherPresets } from '../config/weather.js';
+import { BIKE_LIVERIES, HELMET_SKINS, LAOSJI } from '../config/customization.js';
+import { LAOSJI_TARGET } from '../config/achievements.js';
 import { createKeybinds, formatKeyCode } from '../config/keybinds.js';
 import { LANE_COUNT } from '../world/trackMath.js';
 
@@ -73,6 +75,7 @@ export function createHUD(actions) {
 
   const canvas = $('observatory');
   const eventBar = $('eventBar');
+  const rewardToast = $('rewardToast');
   const weatherBoard = $('weatherBoard');
   const presetsRoot = $('presets');
   const weatherIndex = $('weatherIndex');
@@ -111,6 +114,7 @@ export function createHUD(actions) {
   const pauseModal = $('pauseModal');
   const startScreen = $('startScreen');
   const guideModal = $('guideModal');
+  const garageModal = $('garageModal');
   const keybindModal = $('keybindModal');
   const keybindStatus = $('keybindStatus');
   const keybindHelp = keybindStatus.textContent;
@@ -303,6 +307,7 @@ export function createHUD(actions) {
   function setGuideOpen(open) {
     if (open === guideModal.open) return;
     if (open) {
+      setGarageModalOpen(false);
       if (pauseModal.open) actions.setPauseMenuOpen(false);
       clearInputs();
       guideModal.showModal();
@@ -311,9 +316,13 @@ export function createHUD(actions) {
   }
 
   function setPauseMenuOpen(open) {
-    if (!open) setKeybindModalOpen(false);
+    if (!open) {
+      setGarageModalOpen(false);
+      setKeybindModalOpen(false);
+    }
     if (open === pauseModal.open) return;
     if (open) {
+      if (garageModal.open) setGarageModalOpen(false);
       clearInputs();
       $('pauseTitle').textContent = titleOpen ? '系统设置' : '暂停 · 系统设置';
       $('resumeLabel').textContent = titleOpen ? '返回标题' : '继续游戏';
@@ -382,6 +391,7 @@ export function createHUD(actions) {
     if (open === keybindModal.open) return;
     showRecording();
     if (open) {
+      setGarageModalOpen(false);
       // Keep the parent dialog and its pause state intact; closing restores focus to settings.
       if (!pauseModal.open) actions.setPauseMenuOpen(true);
       clearInputs();
@@ -410,6 +420,63 @@ export function createHUD(actions) {
   on(keybindModal, 'cancel', e => { e.preventDefault(); cancelKeybind(); });
   syncKeyHints();
   showRecording();
+
+  function makeCards(list, presets, type, select) {
+    return presets.map(preset => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.dataset[type] = preset.id;
+      const swatch = document.createElement('span');
+      swatch.className = 'paint-swatch';
+      swatch.setAttribute('aria-hidden', 'true');
+      preset.swatches.forEach((color, i) => swatch.style.setProperty('--paint' + i, color));
+      const tag = document.createElement('small');
+      tag.textContent = preset.tag;
+      card.append(swatch, preset.name, tag);
+      on(card, 'click', () => select(preset.id));
+      list.append(card);
+      return card;
+    });
+  }
+  const liveryCards = makeCards($('liveryList'), BIKE_LIVERIES, 'livery', actions.setLivery);
+  const helmetCards = makeCards($('helmetList'), HELMET_SKINS, 'helmet', actions.setHelmetSkin);
+  const outfitButton = $('toggleOutfit');
+  on(outfitButton, 'click', () => actions.setOutfit(outfitButton.getAttribute('aria-pressed') === 'true' ? 'classic' : LAOSJI.id));
+  function syncGarage(paint, helmet, equipped, best) {
+    const locked = best < LAOSJI_TARGET;
+    document.body.classList.toggle('graffiti', equipped);
+    $('rewardState').textContent = locked ? '成就限定 · 街头套装' : equipped ? '街头套装 · 已装备' : '成就达成 · 街头套装';
+    $('rewardScore').textContent = `${best.toLocaleString('en-US')} / ${LAOSJI_TARGET.toLocaleString('en-US')}`;
+    $('rewardFill').style.width = `${Math.min(1, best / LAOSJI_TARGET) * 100}%`;
+    outfitButton.disabled = locked;
+    outfitButton.setAttribute('aria-pressed', String(equipped));
+    outfitButton.textContent = locked ? '未解锁' : equipped ? '卸下套装' : '装备套装';
+    for (const card of liveryCards) card.setAttribute('aria-pressed', String(!equipped && card.dataset.livery === paint.id));
+    for (const card of helmetCards) card.setAttribute('aria-pressed', String(!equipped && card.dataset.helmet === helmet.id));
+    $('garageSummary').textContent = equipped ? '劳斯鸡 · 街头套装' : paint.name + ' · ' + helmet.name;
+    $('riderCaption').textContent = equipped ? '劳斯鸡 · 街头套装' : '鹈鹕骑手 ' + paint.name;
+  }
+
+  function setGarageModalOpen(open) {
+    if (open === garageModal.open) return;
+    if (open) {
+      setGuideOpen(false);
+      setKeybindModalOpen(false);
+      if (!titleOpen && !pauseModal.open) actions.setPauseMenuOpen(true);
+      clearInputs();
+      $('closeGarage').firstElementChild.textContent = pauseModal.open ? '返回设置' : '返回标题';
+      garageModal.showModal();
+      garageModal.scrollTop = 0;
+    } else garageModal.close();
+    document.body.classList.toggle('garage-open', open);
+    actions.onGarageChange(open);
+  }
+  on($('openGarage'), 'click', () => setGarageModalOpen(true));
+  on($('openTitleGarage'), 'click', () => setGarageModalOpen(true));
+  on($('closeGarage'), 'click', () => setGarageModalOpen(false));
+  on($('finishGarage'), 'click', () => setGarageModalOpen(false));
+  on($('resetGarage'), 'click', actions.resetGarage);
+  on(garageModal, 'cancel', e => { e.preventDefault(); setGarageModalOpen(false); });
 
   function toggleMenu() {
     gesture();
@@ -571,6 +638,13 @@ export function createHUD(actions) {
   on(window, 'keydown', e => {
     const escape = e.key === 'Escape' || e.code === 'Escape';
     const modified = e.ctrlKey || e.metaKey || e.altKey;
+    if (garageModal.open) {
+      if (escape) {
+        e.preventDefault();
+        if (!e.repeat) setGarageModalOpen(false);
+      }
+      return;
+    }
     // Capture before modifier checks or native dialog shortcuts, including Space and Enter.
     if (keybindModal.open) {
       if (recording || escape) {
@@ -679,7 +753,7 @@ export function createHUD(actions) {
     }
 
     if (titleOpen) {
-      settlementOverlay.hidden = eventBar.hidden = overloadBanner.hidden = true;
+      settlementOverlay.hidden = eventBar.hidden = rewardToast.hidden = overloadBanner.hidden = true;
       touchOverload.disabled = true;
       return;
     }
@@ -746,7 +820,8 @@ export function createHUD(actions) {
     }
 
     if (eventBar) {
-      const showEvent = vm.eventActive && !settleOpen;
+      rewardToast.hidden = !vm.rewardActive || settleOpen || isCrashing;
+      const showEvent = vm.eventActive && !settleOpen && rewardToast.hidden;
       eventBar.hidden = !showEvent;
       eventBar.classList.toggle('crash', isCrashing);
       eventBar.classList.toggle('challenge', isChallenge);
@@ -763,6 +838,8 @@ export function createHUD(actions) {
     if (settlementOverlay) {
       settlementOverlay.hidden = !settleOpen;
       if (settleOpen) {
+        $('settleReward').hidden = !vm.earnedThisRun;
+        $('settleRestart').hidden = vm.earnedThisRun;
         const total = Math.max(0, Math.round(vm.finalScore || 0));
         const best = Math.max(0, Math.round(vm.bestScore || 0));
         const cruise = Math.max(0, Math.round(vm.cruiseScore || 0));
@@ -830,6 +907,8 @@ export function createHUD(actions) {
     getKeybinds: keys.getKeybinds,
     setKeybind,
     resetKeybinds,
+    syncGarage,
+    setGarageModalOpen,
     setKeybindModalOpen,
     isKeybindModalOpen: () => keybindModal.open,
     setTitleOpen,

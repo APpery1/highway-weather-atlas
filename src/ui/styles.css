@@ -162,7 +162,9 @@ kbd {
 }
 .title-modes [data-mode=challenge][aria-pressed=true] { background-color: var(--red) }
 .title-modes [data-mode=challenge]::after { color: var(--yellow) }
-.title-links button { min-height: 52px; font-size: 18px; gap: 10px; --lift: 4px }
+.title-links { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px }
+.title-links button { min-height: 52px; font-size: 17px; gap: 7px; --lift: 4px; padding-inline: 3px; white-space: nowrap }
+#openTitleGarage, #openGarage { background: var(--energy),var(--jade) }
 .title-links svg { width: 25px; height: 25px; fill: var(--paper); stroke: var(--ink); stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round }
 #openGuide { background-color: var(--yellow) }
 #openSettings svg { fill: var(--jade) }
@@ -334,6 +336,14 @@ footer {
 }
 #eventBar.extreme { background: linear-gradient(113deg, var(--jade) 12%, var(--yellow) 12% 86%, var(--jade) 86%); box-shadow: 5px 5px var(--ink), -4px -4px var(--jade) }
 #eventBar.crash { background: var(--energy), var(--red); color: white; text-shadow: 1px 2px var(--ink); box-shadow: 5px 5px var(--ink) }
+#rewardToast, .graffiti #eventBar, body.graffiti #overloadBanner {
+  background: radial-gradient(#59123a80 1px,transparent 1.5px) 0 0/6px 6px, linear-gradient(115deg,#5b269e 22%,#e01066 76%);
+  color: white; border: var(--rule); text-shadow: 2px 2px var(--ink); box-shadow: -4px -3px #ffe435, 4px 4px #12f9f4, 7px 7px var(--ink);
+}
+#rewardToast { padding: 6px 16px; text-align: center; font-size: clamp(13px,1.6vw,20px); transform: rotate(-3deg) skew(-7deg); animation: ignite .22s ease-out }
+#rewardToast small { font-size: .75em; color: #ffe855 }
+#settleReward { color: #af1558 }
+.graffiti #impactFlash { background: radial-gradient(#34226855 1px,transparent 2px) 0 0/7px 7px, radial-gradient(ellipse,#fff8a0,#ff247f 62%,#462598) }
 #fault { position: fixed; transform: translateX(-50%); z-index: 80; top: 45%; left: 50%; max-width: 90vw; background: var(--yellow) }
 
 /* The entire callout (crown and badge included) reserves its own row above events. */
@@ -409,7 +419,7 @@ footer {
   background-color: var(--orange); padding: 10px 16px; font-size: 16px; gap: 10px; --lift: 4px;
 }
 .atlas-resume::before { content: ''; border: 6px solid transparent; border-left: 9px solid; border-right: none }
-#closeGuide::before, #closeKeybinds::before, .title-active #resume::before { border-left: none; border-right: 9px solid }
+#closeGuide::before, #closeKeybinds::before, #closeGarage::before, .title-active #resume::before { border-left: none; border-right: 9px solid }
 .atlas-panel fieldset, .atlas-actions, .guide-grid, .settle-actions {
   display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px;
   border: 0; min-width: 0; margin: 15px 0 0; padding: 0;
@@ -431,15 +441,19 @@ footer {
 .atlas-actions { border-top: 2px dashed var(--ink); padding-top: 16px; margin-top: 20px }
 .atlas-actions :is(a,button) { min-height: 45px; font-size: 16px }
 .atlas-actions a { background-color: var(--jade) }
-#pauseModal .atlas-actions { grid-template-columns: 1.5fr 1fr 1fr }
-#pauseModal .atlas-actions:has(#pauseRestart[hidden]) { grid-template-columns: 1.4fr 1fr }
+#pauseModal { width: 668px }
+#pauseModal .atlas-actions { grid-template-columns: 1.65fr 1.5fr 1fr 1fr }
+#pauseModal .atlas-actions:has(#pauseRestart[hidden]) { grid-template-columns: 1.4fr 1.4fr 1fr }
+#openGarage { display: grid; grid-template-columns: auto auto; justify-content: center; gap: 1px 5px; padding-block: 2px }
+#openGarage svg { width: 22px; height: 22px }
+#garageSummary { grid-column: 1/-1; font-size: 11px; white-space: nowrap }
 #openKeybinds { background: var(--energy), var(--yellow) }
 #openKeybinds svg { width: 27px; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round }
 #openKeybinds small { font-size: 11px; padding: 3px 5px; background: var(--ink); color: var(--yellow); rotate: -3deg }
 
 /* Keep native dialog focus restoration without stacking two sheets of ink. */
-#pauseModal:has(+ #keybindModal[open]) { opacity: 0; animation: none }
-#pauseModal:has(+ #keybindModal[open])::backdrop { background: transparent }
+#pauseModal:has(~ :is(#keybindModal,#garageModal)[open]) { opacity: 0; animation: none }
+#pauseModal:has(~ :is(#keybindModal,#garageModal)[open])::backdrop { background: transparent }
 #keybindModal { width: 644px; --stripe: repeating-linear-gradient(-45deg,var(--ink) 0 9px,var(--jade) 9px 18px) }
 #keybindStatus {
   margin: 15px 0; padding: 8px; border: 2px solid; border-radius: 4px;
@@ -458,7 +472,54 @@ footer {
 [data-keybind]:is(:hover,:focus-visible) kbd { background: var(--accent) }
 [data-keybind][aria-pressed=true] kbd { color: var(--yellow); background: var(--ink); animation: listening .55s ease-in-out infinite alternate }
 @keyframes listening { to { transform: scale(1.07) rotate(-2deg); color: white } }
-#finishKeybinds { background-color: var(--jade) }
+#finishKeybinds, #finishGarage { background-color: var(--jade) }
+
+/* Leave an unobstructed viewport for the live bike next to the swatches. */
+.garage-open > :is(#startScreen,.identity,.race-alerts,.mobile-bar,#weatherBoard,#touchControls,footer,#impactFlash,#rotatePrompt,#settlementOverlay) {
+  opacity: 0 !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+}
+#garageModal::backdrop { background: rgba(18,16,24,.18) }
+#garageModal {
+  --stripe: repeating-linear-gradient(-45deg,var(--ink) 0 9px,var(--yellow) 9px 18px);
+  width: clamp(420px,55vw,610px); margin-right: max(3vw,var(--offset-x));
+}
+.garage-grid { display: grid; gap: 18px; margin-top: 20px }
+.reward-card {
+  display: grid; grid-template-columns: 17% 1fr auto; align-items: center; margin-top: 16px;
+  background: radial-gradient(#e8d1ff20 1px, transparent 1.5px) 0 0 / 6px 6px, linear-gradient(118deg,#f71567 15%,#6729a3 15% 18%,#2c184d 18%);
+  padding: 7px 14px 7px 0; gap: 12px; border: 3px solid var(--ink); box-shadow: 3px 3px var(--ink); color: white;
+}
+.reward-card svg { width: 100%; max-height: 74px; transform: rotate(-8deg) scale(1.17) }
+.reward-card h3 { font-size: 21px; font-style: italic; color: #ffdf28; text-shadow: 2px 2px #cc175c }
+.reward-card small { font-size: 12px; color: #1affee; text-shadow: none; margin-left: 4px }
+.reward-card p { font-size: 13px; margin: 2px 0 5px; font-variant-numeric: tabular-nums }
+.reward-track { height: 5px; background: #766099; transform: skewX(-22deg) }
+.reward-track i { display: block; height: 100%; background: linear-gradient(90deg,#00f5df 15%,#ffea13) }
+#toggleOutfit { padding: 8px 12px; font-size: 15px; background: #ffe02a; box-shadow: 3px 3px #fb2679; white-space: nowrap }
+#toggleOutfit:disabled { color: #56486c; background: #e4d6ef; box-shadow: none; transform: none; cursor: not-allowed }
+#toggleOutfit[aria-pressed=true] { background: #1bfff5 }
+.garage-grid section { --accent: var(--jade); min-width: 0 }
+.garage-grid section + section { --accent: var(--yellow) }
+.garage-grid h3 {
+  display: inline-block; transform: skewX(-8deg); padding: 3px 18px 3px 9px;
+  background: var(--ink); color: var(--accent); font-size: 14px; border-right: 9px solid var(--accent);
+}
+.paint-list { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 10px; margin-top: 9px }
+.paint-list button {
+  position: relative; flex-direction: column; padding: 9px 3px 7px; gap: 4px; white-space: nowrap;
+  font-size: 15px; border-width: 2px; background-color: white;
+}
+.paint-list small { font-size: 11px }
+.paint-list [aria-pressed=true] { background: var(--accent); box-shadow: inset 0 0 0 1px, var(--offset) var(--offset) var(--ink) }
+.paint-list [aria-pressed=true]::after {
+  content: '✓'; position: absolute; top: -6px; right: -4px; rotate: 8deg; background: var(--ink);
+  color: var(--accent); padding: 1px 5px; font-size: 14px; border-radius: 4px;
+}
+.paint-swatch {
+  display: block; width: 82%; height: 35px; border: 2px solid var(--ink); transform: skewX(-8deg);
+  background: radial-gradient(circle,#fff6 1px,transparent 1.4px) 0 0 / 6px 6px,
+    linear-gradient(120deg,var(--paint0) 42%,var(--paint1) 42% 68%,var(--paint2) 68%);
+}
 
 #guideModal { width: 776px; padding-block: 26px 18px; --stripe: repeating-linear-gradient(-45deg,var(--ink) 0 9px,var(--yellow) 9px 18px) }
 .guide-grid { gap: 11px; margin-top: 14px }
@@ -674,8 +735,10 @@ footer {
   .settle-badge b { font-size: 15px }
 }
 @media (max-width: 559px) {
-  #pauseModal .atlas-actions { grid-template-columns: 1fr 1fr }
-  #openKeybinds, #pauseRestart[hidden] + a { grid-column: 1/-1 }
+  #pauseModal .atlas-actions, #pauseModal .atlas-actions:has(#pauseRestart[hidden]) { grid-template-columns: 1fr 1fr }
+  #pauseRestart[hidden] + a { grid-column: 1/-1 }
+  #openKeybinds { flex-wrap: wrap; gap: 2px 5px }
+  #openKeybinds small { font-size: 10px; padding-block: 1px }
   #keybindStatus { font-size: 12px; padding: 6px }
   .keybind-grid { gap: 9px }
   .keybind-grid h3 { font-size: 13px; padding-left: 7px }
@@ -798,6 +861,66 @@ footer {
   .settle-actions { margin-top: 9px }
   .settle-actions button { font-size: 13px; padding: 6px }
   .settle-hint { font-size: 11px; margin-top: 8px }
+}
+@media (max-width: 940px), (max-height: 560px) {
+  #garageModal { padding: 18px 12px 13px; background-size: 100% 9px }
+  #garageTitle { font-size: 19px }
+  #closeGarage { font-size: 13px; padding: 6px 8px; gap: 5px }
+  .garage-grid { gap: 10px; margin-top: 10px }
+  .garage-grid h3 { font-size: 12px; padding-block: 1px }
+  .paint-list { gap: 7px; margin-top: 5px }
+  .paint-list button { --lift: 2px; font-size: 13px; padding: 5px 0 3px; gap: 2px }
+  .paint-list small { font-size: 10px }
+  .paint-swatch { height: 22px }
+  #garageModal .atlas-actions { margin-top: 13px; padding-top: 9px }
+  #garageModal .atlas-actions button { font-size: 14px; min-height: 36px }
+}
+@media (max-height: 520px) {
+  #garageModal .atlas-heading > div { display: flex; flex-direction: row-reverse; align-items: center; gap: 10px }
+  #garageModal .atlas-heading small { display: inline-flex; font-size: 9px }
+  #openGarage svg { width: 16px; height: 16px }
+  #garageSummary { font-size: 10px }
+}
+@media (max-width: 690px) {
+  #pauseModal .atlas-actions :is(a,button) { padding-inline: 3px; gap: 3px; font-size: 13px }
+  #openKeybinds svg { width: 20px }
+  #openKeybinds small { padding-inline: 2px }
+  .title-links { gap: 8px }
+  .title-links button { font-size: clamp(12px,3.6vw,15px); gap: 4px }
+  .title-links svg { width: 18px; height: 18px }
+}
+@media (orientation: portrait), (max-width: 599px) {
+  #garageModal { margin: auto auto var(--offset-y); width: min(94vw,600px); max-height: 68dvh }
+}
+@media (max-width: 450px) and (min-height: 660px) {
+  .garage-grid { grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px }
+  .paint-list { grid-template-columns: 1fr; gap: 8px; margin-top: 9px }
+  .paint-list button {
+    display: grid; grid-template-columns: 36% auto; justify-content: stretch; gap: 1px 8px; text-align: left;
+    padding: 5px 7px; font-size: 14px;
+  }
+  .paint-swatch { grid-row: span 2; height: 32px; width: 100% }
+  #closeGarage kbd { display: none }
+}
+@media (max-width: 360px) {
+  .title-links svg, #closeGarage kbd { display: none }
+  #garageTitle { font-size: 16px }
+  .paint-list button { font-size: 11px }
+}
+@media (max-width: 940px), (max-height: 560px) {
+  .reward-card { padding: 5px 7px 5px 0; gap: 6px; margin-top: 10px; grid-template-columns: 16% 1fr auto }
+  .reward-card svg { max-height: 53px }
+  .reward-card h3 { font-size: 16px }
+  .reward-card small, .reward-card p { font-size: 10px }
+  #toggleOutfit { font-size: 12px; padding: 6px }
+}
+@media (max-height: 460px) {
+  #garageModal .atlas-actions { margin-top: 7px; padding-top: 5px }
+  #garageModal .atlas-actions button { min-height: 30px; padding-block: 3px }
+  .garage-grid { gap: 5px; margin-top: 6px }
+  .reward-card { margin-top: 6px; padding-block: 3px }
+  .paint-list small { display: none }
+  .paint-swatch { height: 15px }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important }

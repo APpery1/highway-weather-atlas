@@ -1,5 +1,7 @@
 import * as T from 'three';
 import './ui/styles.css';
+import { getBikeLivery, getHelmetSkin, loadCustomization, saveCustomization, LAOSJI } from './config/customization.js';
+import { createChallengeRecord } from './config/achievements.js';
 import { createWeatherMachine } from './config/weather.js';
 import { frameUniforms, syncWeather } from './graphics/mrtMaterials.js';
 import { createPipeline } from './graphics/postPipeline.js';
@@ -63,7 +65,8 @@ function boot() {
 
   const painterly = false;
   let titleOpen = true, titleTransition = 1, titleRemaining = 0, runOriginS = 0;
-  let rotateBlocked = false;
+  let rotateBlocked = false, garageOpen = false;
+  let previewWidth = 1, previewHeight = 1;
   let preset = 0, speed = TITLE_SPEED, paused = false, tabHidden = false, time = 0, yaw = 0, pitch = 0, fps = 0;
   let distanceS = 0, lane = 1, targetLane = 1, laneVelocity = 0, lean = 0, steer = 0, braking = false, throttling = false, shotSide = 1;
   let steerHoldDir = 0, steerHoldTime = 0, lastLaneSound = -Infinity;
@@ -72,7 +75,9 @@ function boot() {
   let gameMode = 'casual', crashing = false, crashElapsed = 0, invulnerability = 0, culprit = 0;
   let challengeGameOver = false, settlementDelay = 0, settlementOpen = false;
   let collisionCount = 0, nearMissCount = 0, combo = 0, bestCombo = 0, comboUntil = 0;
-  let score = 0, bestScore = 0, previousBestScore = 0, finalScore = 0, isNewBest = false;
+  const record = createChallengeRecord();
+  let score = 0, previousBestScore = record.best, finalScore = 0, isNewBest = false;
+  let earnedThisRun = false, rewardUntil = 0;
   let cruiseScore = 0, dodgeScore = 0, nearMissScore = 0, runPeakSpeed = speed, runPeakOverdrive = 0;
   let extremeDodgeCount = 0, lastDodgeGrade = '';
   let overdriveStacks = 0, overdrivePulse = 0, currentMaxSpeed = BASE_MAX_SPEED, accelMultiplier = 1;
@@ -121,7 +126,7 @@ function boot() {
     nearMissCount,
     combo,
     bestCombo,
-    score, bestScore, finalScore, isNewBest,
+    score, bestScore: record.best, finalScore, isNewBest, earnedThisRun, rewardActive: false,
     cruiseScore, dodgeScore, nearMissScore,
     peakSpeed: runPeakSpeed, peakOverdrive: runPeakOverdrive,
     extremeDodgeCount,
@@ -136,6 +141,15 @@ function boot() {
     radioEnabled: false,
     gear: 1
   };
+
+  const telemetry = { gear: 1, rpmNorm: 0, overdriveStacks: 0 };
+  function updateRider(dt) {
+    syncAudioFrame();
+    sound.update(dt, audioFrame);
+    sound.getState(telemetry);
+    telemetry.overdriveStacks = overdriveStacks;
+    bike.update(dt, time, speed, laneVelocity, braking, s, throttling, telemetry);
+  }
 
   function syncAudioFrame() {
     audioFrame.speedKmh = speed;
@@ -242,6 +256,9 @@ function boot() {
     applyStacks(0);
   }
   function clearScore() {
+    record.flush();
+    previousBestScore = record.best;
+    earnedThisRun = false; rewardUntil = 0;
     clearOverdrive();
     score = cruiseScore = dodgeScore = nearMissScore = extremeDodgeCount = finalScore = 0;
     isNewBest = false;
@@ -271,8 +288,7 @@ function boot() {
       notify(mode === 'casual' ? '休闲模式 · 自由巡航' : '挑战模式 · 高速穿插');
       return;
     }
-    previousBestScore = bestScore;
-    traffic.reset(mode, distanceS);
+    traffic.reset(mode, distanceS, lane);
     if (titleOpen) { syncHud(); return; }
     // Apply the hard cap immediately, ease the extra angle out over a few frames.
     fovRelease = T.MathUtils.smoothstep(speed, BASE_MAX_SPEED, 350);
@@ -299,7 +315,6 @@ function boot() {
 
   function prepareRun(startS, initialSpeed) {
     jointTime = lastLaneSound = -Infinity;
-    previousBestScore = bestScore;
     challengeGameOver = false; settlementDelay = 0; settlementOpen = false;
     hud.clearInputs(); braking = throttling = crashing = false; explosion.reset();
     crashElapsed = invulnerability = culprit = collisionCount = nearMissCount = combo = bestCombo = comboUntil = 0;
@@ -318,6 +333,7 @@ function boot() {
     syncHud();
   }
   function setTitle(open, instant) {
+    hud.setGarageModalOpen(false);
     if (hud.isPauseMenuOpen()) setPauseMenuOpen(false);
     hud.setGuideOpen(false);
     hud.setDrawerOpen(false);
@@ -353,7 +369,7 @@ function boot() {
     titleRemaining = seconds + 1e-9 >= titleRemaining ? 0 : titleRemaining - seconds;
     const weight = (titleRemaining / TITLE_DURATION) ** 3;
     // Switch rigs once, before the approaching eye could intersect the rider.
-    if (preset === 3 && titleTransition > COCKPIT_ENTRY && weight <= COCKPIT_ENTRY) bike.setFirstPerson(true);
+    if (!garageOpen && preset === 3 && titleTransition > COCKPIT_ENTRY && weight <= COCKPIT_ENTRY) bike.setFirstPerson(true);
     titleTransition = weight;
     if (!titleRemaining) {
       hud.setTitleOpen(false, true);
@@ -382,7 +398,7 @@ function boot() {
     pendingDodge.serial = 0;
     jointTime = -Infinity;
     runOriginS = 0;
-    distanceS = metres; traffic.reset(gameMode, distanceS); resetInterpolation(); syncTrack();
+    distanceS = metres; traffic.reset(gameMode, distanceS, lane); resetInterpolation(); syncTrack();
     syncAudioFrame(); sound.update(0, audioFrame);
     dirty = true; draw();
   }
@@ -407,8 +423,33 @@ function boot() {
       resetInterpolation(); syncTrack(); draw();
     }
   }
+  // Measure only on open/resize. Use the unobstructed region of the real canvas,
+  // not a second renderer or a duplicated bike, even while the ride is paused.
+  function measurePreview() {
+    const panel = $('garageModal');
+    const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight);
+    const beside = panel.offsetLeft > w * .2;
+    previewWidth = beside ? Math.max(.1, panel.offsetLeft / w) : 1;
+    previewHeight = beside ? 1 : Math.max(.1, panel.offsetTop / h);
+  }
+
   function cameraPose(laneNow, roll, renderTime) {
     const { pos, tangent, right, up } = view, shot = shots[preset];
+    if (garageOpen) {
+      const side = laneNow < 1.5 ? 1 : -1;
+      focus.copy(pos).addScaledVector(up, .89).addScaledVector(right, -.78 * Math.sin(roll));
+      camera.position.copy(focus).addScaledVector(right, side * 2.35).addScaledVector(tangent, 1.58).addScaledVector(up, .62);
+      camera.up.copy(up);
+      camera.lookAt(focus);
+      const span = Math.max(2.42 / previewHeight, 2.88 / (camera.aspect * previewWidth));
+      camera.fov = T.MathUtils.radToDeg(2 * Math.atan(.5 * span / camera.position.distanceTo(focus)));
+      camera.updateProjectionMatrix();
+      // Off-axis projection keeps the wheels round. The normal camera rebuilds it on exit.
+      camera.projectionMatrix.elements[8] = 1 - previewWidth;
+      camera.projectionMatrix.elements[9] = previewHeight - 1;
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+      return;
+    }
     const rush = T.MathUtils.smoothstep(speed, 115, 220);
     const od = T.MathUtils.smoothstep(speed, BASE_MAX_SPEED, 350);
     const kick = T.MathUtils.smoothstep(overdrivePulse, .25, 1) + u.uOverloadPulse.value * 1.6 + u.uOverloadThrustPulse.value * 1.35;
@@ -427,13 +468,13 @@ function boot() {
     if (shot.firstPerson) {
       // Reserve horizontal space for both hands in portrait without stretching the projection.
       const narrow = clamp((1 / camera.aspect - 1.05) / 1.12, 0, 1);
-      const height = 1.315 + .17 * narrow - .018 * rush + vibration * .36;
-      const back = Math.max(.08, .23 + .19 * narrow - .068 * rush - .027 * od - .012 * kick);
-      fov += narrow * (27 - 10 * rush - 5 * od);
+      const height = 1.315 + .12 * narrow - .018 * rush + vibration * .36;
+      const back = Math.max(.165, .28 + .24 * narrow + .19 * Math.abs(roll) - .052 * rush - .022 * od - .01 * kick);
+      fov += 2 * (1 - od) + narrow * (31 - 10 * rush - 5 * od);
       camera.position.copy(pos).addScaledVector(up, height * Math.cos(roll))
         .addScaledVector(right, -height * Math.sin(roll)).addScaledVector(tangent, -back);
-      focus.copy(camera.position).addScaledVector(tangent, 22).addScaledVector(up, -.84 * (1 - rush));
-      bank = roll * .55;
+      focus.copy(camera.position).addScaledVector(tangent, 22).addScaledVector(up, -1.84 + .86 * rush);
+      bank = roll * .75;
     } else {
       const { eye, focus: aim } = shot;
       const narrow = clamp((1.15 - camera.aspect) / .72, 0, 1);
@@ -474,7 +515,7 @@ function boot() {
   }
   function setCamera(index) {
     preset = clamp(Math.trunc(index) || 0, 0, shots.length - 1);
-    bike.setFirstPerson(preset === 3 && titleTransition <= COCKPIT_ENTRY);
+    bike.setFirstPerson(!garageOpen && preset === 3 && titleTransition <= COCKPIT_ENTRY);
     shotSide = lane < 1.5 ? 1 : -1; yaw = pitch = 0; dirty = true;
   }
   function trigger(zone = 1) {
@@ -498,7 +539,7 @@ function boot() {
   }
   function pause(value) {
     jointTime = -Infinity;
-    if (value) hud.clearSteering();
+    if (value) { hud.clearSteering(); record.flush(); }
     paused = !!value; accumulator = 0; last = performance.now(); resetInterpolation();
     syncSuspension();
     if (!paused && hud.isPauseMenuOpen()) hud.setPauseMenuOpen(false);
@@ -523,7 +564,37 @@ function boot() {
     }
   }
 
+  const customization = loadCustomization();
+  function syncGarage() {
+    hud.syncGarage(getBikeLivery(customization.liveryId), getHelmetSkin(customization.helmetSkinId),
+      customization.outfitId === LAOSJI.id, record.best);
+  }
+  function applyCustomization(liveryId, helmetSkinId, outfitId = 'classic', persist = true) {
+    const paint = getBikeLivery(liveryId), helmet = getHelmetSkin(helmetSkinId);
+    const equipped = outfitId === LAOSJI.id && record.unlocked;
+    customization.liveryId = paint.id;
+    customization.helmetSkinId = helmet.id;
+    customization.outfitId = equipped ? LAOSJI.id : 'classic';
+    u.uGraffiti.value = equipped ? 1 : 0;
+    bike.setCustomization(paint, helmet, equipped);
+    explosion.setAccentColor(equipped ? LAOSJI.fairing : paint.fairing);
+    syncGarage();
+    if (persist) saveCustomization(customization);
+    dirty = true;
+  }
+  function setLivery(id) { applyCustomization(id, customization.helmetSkinId); }
+  function setHelmetSkin(id) { applyCustomization(customization.liveryId, id); }
+  function setOutfit(id) { applyCustomization(customization.liveryId, customization.helmetSkinId, id); }
+
   const hud = createHUD({
+    setLivery, setHelmetSkin, setOutfit,
+    resetGarage() { applyCustomization('emerald', 'classic'); },
+    onGarageChange(open) {
+      garageOpen = open;
+      if (open) { syncGarage(); measurePreview(); }
+      bike.setFirstPerson(!open && preset === 3 && titleTransition <= COCKPIT_ENTRY);
+      dirty = true;
+    },
     startGame(userGesture) { startGame(false, userGesture); },
     onUserGesture() { if (!titleOpen) sound.unlock(); dirty = true; },
     setWeather(key) { setWeather(key); },
@@ -555,6 +626,8 @@ function boot() {
     }
   });
 
+  applyCustomization(customization.liveryId, customization.helmetSkinId, customization.outfitId, false);
+
   function syncHud() {
     sound.getState(hudView);
     hudView.weatherKey = s.weatherKey;
@@ -577,7 +650,9 @@ function boot() {
     hudView.combo = combo;
     hudView.bestCombo = bestCombo;
     hudView.score = Math.round(score);
-    hudView.bestScore = bestScore;
+    hudView.bestScore = record.best;
+    hudView.earnedThisRun = earnedThisRun;
+    hudView.rewardActive = time < rewardUntil;
     hudView.finalScore = finalScore;
     hudView.isNewBest = isNewBest;
     hudView.cruiseScore = Math.round(cruiseScore);
@@ -705,7 +780,6 @@ function boot() {
       if (challenge) {
         dodgeScore += pts;
         score += pts;
-        bestScore = Math.max(bestScore, Math.round(score));
       }
       if (close) {
         combo++; comboUntil = time + 4.8;
@@ -748,7 +822,7 @@ function boot() {
         if (gameMode === 'challenge') {
           finalScore = Math.round(score);
           isNewBest = finalScore > previousBestScore && finalScore > 0;
-          bestScore = Math.max(bestScore, finalScore);
+          record.flush();
           challengeGameOver = true;
           settlementDelay = 0.72;
           settlementOpen = false;
@@ -789,7 +863,12 @@ function boot() {
         cruiseScore += dc;
         score += dc;
       }
-      bestScore = Math.max(bestScore, Math.round(score));
+      if (record.update(score, time)) {
+        earnedThisRun = true;
+        rewardUntil = time + 4;
+        syncGarage();
+        dirty = true;
+      }
     }
   }
 
@@ -849,9 +928,7 @@ function boot() {
     }
     prevFlash = currFlash;
 
-    bike.update(stepSize, time, speed, laneVelocity, braking, s, throttling);
-    syncAudioFrame();
-    sound.update(stepSize, audioFrame);
+    updateRider(stepSize);
     ticked = true;
   }
 
@@ -870,15 +947,11 @@ function boot() {
     cameraPose(laneNow, roll, time - (1 - alpha) * stepSize);
     traffic.present(alpha, s);
     const visible = !crashing && !challengeGameOver && (invulnerability <= 0 || Math.floor((2.5 - invulnerability) * 20 + 1e-7) % 2 === 0);
-    bike.setVisible(visible);
+    bike.setVisible(garageOpen || visible);
     const light = explosion.getFlashAmount();
     if (flashLevel !== light) { flashLevel = light; flash.style.opacity = String(light); }
     syncWeather(u, s, time, speed, overdrivePulse);
-    if (!ticked) {
-      bike.update(0, time, speed, laneVelocity, braking, s, throttling);
-      syncAudioFrame();
-      sound.update(0, audioFrame);
-    }
+    if (!ticked) updateRider(0);
     ticked = false;
     sky.present(s);
     pipeline.render(scene, fx, camera, pos);
@@ -889,6 +962,7 @@ function boot() {
   }
 
   function resize() {
+    if (garageOpen) measurePreview();
     const w = Math.max(1, canvas.clientWidth), h = Math.max(1, canvas.clientHeight);
     renderer.setPixelRatio(Math.min(Math.max(1, window.devicePixelRatio || 1), 1.5));
     renderer.setSize(w, h, false); camera.aspect = w / h;
@@ -912,6 +986,7 @@ function boot() {
     tabHidden = document.hidden;
     syncSuspension();
     if (tabHidden) {
+      record.flush();
       last = 0; accumulator = 0; resetInterpolation(); braking = throttling = false;
     }
   });
@@ -919,11 +994,13 @@ function boot() {
 
   function state() {
     const { activeChunks, recenterCount, seamMaxError } = viaduct.getMetrics();
-    const { tuck, sparkMode, headlightMode, wheelSpinRad } = bike.getState();
+    const { tuck, sparkMode, headlightMode, wheelSpinRad, liveryId, helmetSkinId } = bike.getState();
     const { audioUnlocked, audioMuted, radioEnabled, gear, rpmNorm } = sound.getState();
     return {
       weatherKey: s.weatherKey, weatherLabel: s.label, transitioning: s.transitioning, transitionProgress: s.transitionProgress,
       titleOpen, titleTransition, guideOpen: hud.isGuideOpen(), runDistanceS: runDistanceS(),
+      liveryId, helmetSkinId, garageModalOpen: garageOpen,
+      outfitId: customization.outfitId, laosjiUnlocked: record.unlocked, earnedThisRun,
       keybindModalOpen: hud.isKeybindModalOpen(), steerHold: hud.getInputs().steerHold,
       paused, rotateBlocked, pauseMenuOpen: hud.isPauseMenuOpen(), fullscreen: isFullscreen(), firstPerson: preset === 3,
       painterlyEnabled: painterly, cameraPreset: preset, speedKmh: speed, fps, drawCalls: renderer.info.render.calls,
@@ -933,7 +1010,7 @@ function boot() {
       challengeGameOver, settlementOpen, finalScore, isNewBest,
       peakSpeed: runPeakSpeed, peakOverdrive: runPeakOverdrive,
       cruiseScore: Math.round(cruiseScore), dodgeScore: Math.round(dodgeScore), nearMissScore: Math.round(nearMissScore),
-      score: Math.round(score), bestScore, overdriveStacks, currentMaxSpeed, accelMultiplier,
+      score: Math.round(score), bestScore: record.best, overdriveStacks, currentMaxSpeed, accelMultiplier,
       isAtCurrentCap: isAtCurrentCap(), extremeDodgeCount, lastDodgeGrade, overdrivePulse,
       overloadActive: overloadTimer > 0, overloadTimer, overloadChain, overloadExtreme: isOverloadExtreme(),
       overloadBraking: overloadBrake, scoreMultiplier: scoreMultiplier(), overloadReady: overdriveStacks > 0 && canDrive(),
@@ -970,6 +1047,7 @@ function boot() {
     if (!coasting) setSpeed(speed);
   }
   if (debug) window.__HIGHWAY_DEBUG__ = Object.freeze({
+    setLivery, setHelmetSkin, setOutfit, setGarageModalOpen: hud.setGarageModalOpen,
     startGame(instant = false) { startGame(instant); }, setTitleOpen, setGuideOpen: hud.setGuideOpen,
     getKeybinds: hud.getKeybinds, setKeybind: hud.setKeybind, resetKeybinds: hud.resetKeybinds,
     setKeybindModalOpen: hud.setKeybindModalOpen,
@@ -997,13 +1075,14 @@ function boot() {
   syncTrack(); resize(); draw(); frameId = requestAnimationFrame(frame);
 
   function dispose() {
+    record.flush();
     cancelAnimationFrame(frameId); abort.abort();
     hud.dispose(); sound.dispose();
     explosion.dispose(); traffic.dispose(); bike.dispose(); cityscape.dispose(); cityTextures.dispose(); viaduct.dispose(); textures.dispose();
     sky.dispose(); pipeline.dispose(); renderer.dispose();
     if (debug) { delete window.__HIGHWAY_DEBUG__; console.error = originalError; }
   }
-  on(window, 'pagehide', e => { if (!e.persisted) dispose(); });
+  on(window, 'pagehide', e => { if (e.persisted) record.flush(); else dispose(); });
   import.meta.hot?.dispose(dispose);
 }
 
