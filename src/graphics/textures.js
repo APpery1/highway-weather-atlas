@@ -67,7 +67,9 @@ const signs=[
   ['S2','滨江快线','滨江大道','RIVERSIDE DRIVE','限速 220'],
   ['G9','云江跨桥','云江东岸','YUNJIANG EAST','保持车距'],
   ['C1','环城高架','海棠湾','HAITANG BAY','雨路慢行'],
-  ['S2','滨江快线','星港枢纽','STARPORT JUNCTION','平稳并线']
+  ['S2','滨江快线','星港枢纽','STARPORT JUNCTION','平稳并线'],
+  ['G9','云江潜道','海湾隧道','BAY NEON TUNNEL','开启车灯'],
+  ['J1','星港枢纽','双层螺旋立交','SPIRAL INTERCHANGE','盘道控速']
 ];
 export function createGantrySignTexture(spec,aniso=1){
   const [route,corridor,title,english,led]=spec,c=surface(1024,256),blue=route==='S2';
@@ -97,90 +99,153 @@ export function createRoadTextures(renderer){
   return {normal,puddle,signs:maps,dispose(){for(const t of [normal,puddle,...maps])t.dispose();}};
 }
 
-const ink='#10282a',jade='#36c7a3',gold='#f3b764',coral='#e96052',ivory='#f8f1dc',indigo='#16243d';
-const lightboxes=[
-  ['云端环线','SKYLOOP',ink,ivory,jade],
-  ['滨江美术馆','RIVERSIDE ART',ivory,indigo,coral],
-  ['翠影电工','EMERALD TECH',indigo,jade,ivory],
-  ['星港观景台','STARPORT',indigo,ivory,gold],
-  ['青鸟珈琲','AOI COFFEE',ink,ivory,gold],
-  ['夜航书店','NIGHT BOOKS',indigo,ivory,jade],
-  ['海棠酒店','HAITANG',ivory,ink,coral],
-  ['云江气象','YUNJIANG',ink,jade,ivory]
+// Four-by-four atlas. The painted bleed keeps neighbouring murals apart in mipmaps.
+const plates=[
+  ['回潮巷','#11224e','#35efd9','#ff8059'],['焰羽社','#441c46','#ff9773','#90f7f6'],
+  ['江湾放送','#24245a','#ffcf70','#55e9ff'],['蓝盐码头','#0b3849','#70edff','#ff7179'],
+  ['云汀滑板场','#281849','#fa85b3','#ffcd6a'],['雾渡街','#223065','#b0ffdf','#ff9058'],
+  ['游鱼里','#083a50','#ff8c63','#66f7e8'],['夜潮电台','#281e51','#68eaff','#ff817c'],
+  ['白浪造船所','#f4d49e','#174466','#e35640'],['霓虹港','#112b47','#ffab69','#5df4dd'],
+  ['落日渡船','#302452','#ffb277','#fc679a'],['云江影社','#ece7ce','#202050','#dd4a44'],
+  ['星轨修理铺','#12334a','#74f7ee','#fcb765'],['潮生书局','#38204c','#ffc798','#71ece2']
 ];
-function emblem(c,id,fg,accent){
-  const pi=Math.PI;
-  function arc(color,x,y,r,a=0,b=2*pi,weight=6){
-    c.beginPath();c.arc(x,y,r,a,b);
-    if(weight){c.strokeStyle=color;c.lineWidth=weight;c.stroke();}
-    else{c.fillStyle=color;c.fill();}
+const columns=4,rows=4,bleed=1/32;
+export const cityPrintUV=plates.map((_,i)=>{
+  const x=i%columns,y=Math.floor(i/columns);
+  const l=(x+bleed)/columns,r=(x+1-bleed)/columns;
+  const t=1-(y+bleed)/rows,b=1-(y+1-bleed)/rows;
+  return [l,b,r,b,r,t,l,t];
+});
+
+function paintPlate(c,i){
+  const [title,bg,fg,pop]=plates[i],paper='#fff2d1',ink='#101632';
+  const rand=mulberry32(2849+i*37),tau=2*Math.PI;
+  const rect=(col,x,y,w,h)=>{c.fillStyle=col;c.fillRect(x,y,w,h);};
+  function disc(col,x,y,r){
+    c.fillStyle=col;c.beginPath();c.arc(x,y,r,0,tau);c.fill();
   }
-  function line(color,weight,...xy){
-    c.beginPath();c.moveTo(xy[0],xy[1]);
-    for(let i=2;i<xy.length;i+=2)c.lineTo(xy[i],xy[i+1]);
-    c.strokeStyle=color;c.lineWidth=weight;c.stroke();
+  function stroke(col,size,...p){
+    c.beginPath();c.moveTo(p[0],p[1]);
+    for(let j=2;j<p.length;j+=2)c.lineTo(p[j],p[j+1]);
+    c.lineWidth=size;c.strokeStyle=col;c.stroke();
   }
-  c.lineCap='round';c.lineJoin='round';
-  switch(id){
-    case 0: // Interchange with a single transfer stop
-      c.rotate(-.48);
-      arc(accent,-18,0,32,.5*pi,1.93*pi,10);arc(fg,18,0,32,-.5*pi,.93*pi,10);
-      line(accent,10,-18,32,18,32);line(fg,10,-18,-32,18,-32);arc(gold,0,0,6,0,pi*2,0);
-      break;
+  function label(text,x,y,size,col,width=440){
+    c.font='900 '+size+'px "Microsoft YaHei",system-ui,sans-serif';
+    c.fillStyle=col;c.fillText(text,x,y,width);
+  }
+  function dots(x,y,n,m,col){
+    for(let a=0;a<n;a++)for(let b=0;b<m;b++)disc(col,x+a*12,y+b*12+(a%2)*6,4.8*(1-a/n));
+  }
+  function star(x,y,r){
+    stroke(paper,5,x-r,y,x+r,y);stroke(paper,5,x,y-r*1.32,x,y+r*1.32);
+    disc(paper,x,y,r*.39);
+  }
+  function throwUp(word,slant){
+    // A tilted sticker silhouette, offset extrusion, spray halo, runs and an inline glint.
+    dots(-4,4,19,19,pop);
+    for(let j=0;j<124;j++)disc(j%3?fg:pop,rand()*480,22+rand()*177,.8+rand()**4*6);
+    c.save();c.translate(239,130);c.rotate(slant);c.transform(1,0,-.17,1,0,0);
+    for(let j=0;j<13;j++){
+      const x=rand()*375-180,r=1.5+rand()*3,y=57+rand()*47;
+      stroke(j%2?fg:pop,r*1.6,x,21,x,y);disc(j%2?fg:pop,x,y,r);
+    }
+    const wash=c.createLinearGradient(0,-72,0,60);
+    wash.addColorStop(0,paper);wash.addColorStop(.47,fg);wash.addColorStop(.5,fg);wash.addColorStop(1,pop);
+    c.font='1000 155px Impact,"Arial Black",sans-serif';c.textAlign='center';
+    for(const [color,size,x,y] of [[paper,32,4,10],[ink,28,4,10],[ink,25,0,0],[fg,14,0,0]]){
+      c.strokeStyle=color;c.lineWidth=size;c.strokeText(word,x,51+y,383);
+    }
+    c.fillStyle=wash;c.fillText(word,0,51,383);
+    stroke(paper,5,-148,-49,-110,-49);stroke(paper,4,-102,-49,-96,-49);
+    c.restore();star(435,37,14);
+    rect(ink,22,187,177,44);label(title,30,221,34,paper,159);
+  }
+  function tag(points){
+    // Custom single-stroke waterfront signatures. Draw the outside keyline only once.
+    for(const [col,size] of [[paper,27],[ink,21],[fg,11]]){
+      c.beginPath();c.moveTo(points[0],points[1]);
+      for(let j=2;j<points.length;j+=6)c.bezierCurveTo(...points.slice(j,j+6));
+      c.lineWidth=size;c.strokeStyle=col;c.stroke();
+    }
+    stroke(pop,8,82,197,272,163,448,160,331,184);
+    label(title,282,224,41,paper,179);
+  }
+  c.lineCap='round';c.lineJoin='round';rect(bg,-16,-8,512,256);
+  switch(i){
+    case 0: // Tide break
+      for(let j=0;j<3;j++)stroke(pop,14,15,174-j*24,99,113-j*24,173,146-j*24,318,25-j*24);
+      throwUp('TIDE',-.095);break;
     case 1:
-      arc(accent,19,-19,27,0,2*pi,0);
-      for(let i=0;i<3;i++)line(fg,5,-50,12+i*12,-15,-14+i*12,17,12+i*12,50,12+i*12);
-      break;
+      for(let j=0;j<7;j++)stroke(pop,15,221+j*26,202,454-j*5,21+j*13);
+      throwUp('FLARE',.059);break;
     case 2:
-      for(let i=-1;i<=1;i++)line(i===0?accent:fg,9,i*30-18,37,i*30+3,0,i*30-3,0,i*30+18,-37);
-      break;
-    case 3:
-      arc(accent,0,0,44,-.4*pi,1.25*pi,4);
-      line(fg,5,0,-49,9,-9,39,0,9,9,0,49,-9,9,-39,0,-9,-9,0,-49);
-      arc(accent,-36,-33,6,0,2*pi,0);break;
-    case 4:
-      arc(accent,33,0,13,-pi*.5,pi*.5);arc(fg,0,-8,31,0,pi);
-      line(fg,6,-31,-8,31,-8);line(accent,5,-39,35,39,35);
-      line(jade,7,-23,-43,0,-27,27,-47);break;
-    case 5:
-      arc(accent,0,-18,26,.1*pi,1.6*pi);arc(gold,19,-31,5,0,2*pi,0);
-      line(fg,6,-42,0,0,17,42,0,42,24,0,41,-42,24,-42,0);line(fg,5,0,17,0,41);break;
-    case 6:
-      for(let i=0;i<5;i++){
-        c.rotate(.4*pi);c.beginPath();c.ellipse(0,-27,13,22,0,0,pi*2);
-        c.fillStyle=accent;c.fill();
+      for(let j=0;j<4;j++){
+        disc(j%2?bg:pop,353,121,126-j*15);
       }
-      arc(fg,0,0,7,0,pi*2,0);break;
+      throwUp('BASS',-.063);break;
+    case 3:
+      stroke(pop,28,-8,207,129,30,97,185,274,19,241,199,476,63);
+      throwUp('SALT',-.125);break;
+    case 4:
+      dots(17,15,26,17,pop);disc(pop,371,94,79);
+      tag([27,147, 181,-61,202,52,92,85, 19,104,10,222,171,104,
+        281,15,158,240,278,78, 391,-52,240,249,371,89, 460,-19,362,144,445,96]);
+      stroke(fg,7,228,53,216,13,252,35,279,6,284,43);break;
+    case 5:
+      for(let j=0;j<10;j++)disc(pop,47+j*42,120-54*Math.sin(j),18+j*2);
+      tag([45,33, 23,308,245,-132,140,79, 61,231,278,85,299,37,
+        351,-57,120,202,264,124, 401,46,349,179,420,58, 437,26,419,107,460,85]);
+      star(335,40,17);break;
+    case 6: // Koi crossing three swell lines
+      disc(fg,143,116,100);
+      for(let j=0;j<3;j++)stroke(pop,9,-6,147+j*29,83,116+j*29,221,150+j*29,366,126+j*29,487,153+j*29);
+      c.fillStyle=paper;c.beginPath();c.moveTo(12,48);c.bezierCurveTo(111,147,120,6,238,93);
+      c.bezierCurveTo(166,161,99,108,27,163);c.lineTo(65,103);c.fill();
+      disc(ink,199,84,9);disc(fg,134,100,18);label(title,255,109,69,paper,209);break;
     case 7:
-      arc(accent,-15,-6,24,pi,1.88*pi);arc(fg,20,-15,22,1.02*pi,2*pi);
-      line(accent,6,-48,5,46,5);line(fg,6,-34,21,32,21);line(fg,6,-4,36,17,36);
+      for(let j=0;j<5;j++)disc(j%2?bg:fg,106,124,94-j*14);
+      disc(pop,106,124,25);stroke(paper,9,173,22,183,89,135,152);
+      label(title,222,119,63,paper,248);label('FM  97.4',224,181,57,pop,241);break;
+    case 8:
+      for(let j=0;j<3;j++)stroke(fg,13,-6,130+j*36,101,81+j*36,202,130+j*36,291,90+j*36,387,130+j*36,493,90+j*36);
+      rect(bg,129,6,350,99);disc(pop,62,45,34);label(title,141,83,66,fg,326);break;
+    case 9:
+      dots(3,7,27,21,fg);
+      for(let j=0;j<7;j++){
+        const h=[51,93,126,69,167,108,68][j];rect(j%2?fg:pop,9+j*31,200-h,23,h);
+      }
+      rect(pop,0,211,480,7);star(65,47,16);label(title,245,133,76,paper,225);
+      label('LUMEN  PIER',250,183,33,fg,214);break;
+    case 10:
+      disc(fg,337,134,122);for(let j=0;j<7;j++)rect(bg,182,116+j*19,305,3+j*2);
+      stroke(pop,12,13,204,131,204,182,172,258,172);
+      label(title,18,110,82,paper,302);label('LAST  FERRY',23,159,34,paper,215);break;
+    case 11:
+      rect(fg,-16,0,512,38);rect(fg,-16,202,512,38);
+      for(let x=4;x<480;x+=39)for(const y of [9,211])rect(bg,x,y,22,20);
+      disc(pop,87,118,66);disc(fg,87,118,44);disc(bg,107,99,14);
+      label(title,165,144,74,fg,300);break;
+    case 12:
+      for(let j=0;j<3;j++){
+        c.save();c.translate(108,117);c.rotate(j*Math.PI/3);c.beginPath();
+        c.ellipse(0,0,99,33,0,0,tau);c.lineWidth=6;c.strokeStyle=fg;c.stroke();c.restore();
+      }
+      disc(pop,108,117,21);star(161,44,13);label('星轨',229,117,106,paper,227);
+      label('修 理 铺',237,192,55,pop,213);break;
+    case 13:
+      disc(fg,90,75,52);disc(bg,114,54,44);star(150,68,13);
+      for(let j=0;j<4;j++)stroke(j===3?pop:paper,7,16,109+j*24,104,148+j*24,190,109+j*24);
+      label(title,207,128,64,fg,258);label('BOOKS   AFTER   DARK',212,171,24,pop,247);break;
   }
-}
-function cityPanel([title,english,bg,fg,accent],id,aniso){
-  const tall=id>=4,w=tall?256:512,h=tall?512:256,c=surface(w,h);
-  c.fillStyle=bg;c.fillRect(0,0,w,h);
-  c.lineWidth=2;c.strokeStyle=accent;c.strokeRect(11,11,w-22,h-22);
-  c.save();c.translate(tall?128:94,tall?83:128);emblem(c,id,fg,accent);c.restore();
-  const type=(text,x,y,size,color,maxWidth)=>{
-    c.fillStyle=color;c.font=`600 ${size}px "Microsoft YaHei",system-ui,sans-serif`;
-    c.fillText(text,x,y,maxWidth);
-  };
-  c.fillStyle=accent;
-  if(tall){
-    c.fillRect(97,148,62,4);c.textAlign='center';
-    for(let i=0;i<title.length;i++)type(title[i],128,218+70*i,60,fg,85);
-    type(english,128,479,19,bg===ivory?fg:accent,196);
-  }else{
-    c.fillRect(178,145,290,3);
-    type(title,176,122,title.length===5?56:66,fg,296);
-    type(english,180,188,29,bg===ivory?fg:accent,288);
-  }
-  const tex=new T.CanvasTexture(c.canvas);tex.name=title;
-  tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=aniso;
-  return tex;
 }
 export function createCityTextures(renderer){
-  const aniso=Math.min(8,renderer.capabilities.getMaxAnisotropy());
-  const billboards=lightboxes.map((spec,i)=>cityPanel(spec,i,aniso));
-  return {billboards,dispose(){for(const map of billboards)map.dispose();}};
+  const c=surface(columns*512,rows*256);
+  for(let i=0;i<plates.length;i++){
+    c.save();c.translate(i%columns*512+16,Math.floor(i/columns)*256+8);
+    c.beginPath();c.rect(-16,-8,512,256);c.clip();paintPlate(c,i);c.restore();
+  }
+  const atlas=new T.CanvasTexture(c.canvas);
+  atlas.name='云江 · 街头版画';atlas.colorSpace=T.SRGBColorSpace;
+  atlas.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+  return {billboards:[atlas],dispose(){atlas.dispose();}};
 }

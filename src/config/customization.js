@@ -78,19 +78,25 @@ const helmets = new Map(HELMET_SKINS.map(p => [p.id, p]));
 export const getBikeLivery = id => liveries.get(id) ?? liveries.get('emerald');
 export const getHelmetSkin = id => helmets.get(id) ?? helmets.get('classic');
 
-function normalize(value) {
+export function normalizeCustomization(value) {
   return {
     liveryId: getBikeLivery(value?.liveryId).id, helmetSkinId: getHelmetSkin(value?.helmetSkinId).id,
-    outfitId: value?.outfitId === LAOSJI.id ? LAOSJI.id : 'classic'
+    outfitId: value?.outfitId === LAOSJI.id ? LAOSJI.id : 'classic',
+    changedAt: Number.isSafeInteger(value?.changedAt) && value.changedAt > 0 ? value.changedAt : 0
   };
 }
 
 export function loadCustomization() {
-  try { return normalize(JSON.parse(localStorage.getItem(STORAGE_KEY))); }
-  catch { return normalize(null); }
+  try {
+    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    const selection = normalizeCustomization(stored);
+    // Pre-sync saves predate any timestamped selection, but outrank a fresh install.
+    if (stored && !selection.changedAt) selection.changedAt = 1;
+    return selection;
+  } catch { return normalizeCustomization(null); }
 }
 
 export function saveCustomization(value) {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(normalize(value))); }
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizeCustomization(value))); }
   catch { /* Keep the live selection usable when storage is unavailable. */ }
 }

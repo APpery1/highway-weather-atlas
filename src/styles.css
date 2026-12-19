@@ -1,0 +1,266 @@
+/* Opening print. Keep the canvas measurable during boot, but the cover opaque. */
+.safety-pending > :not(#safetyScreen, .ink-plates) { visibility: hidden }
+.safety-pending #safetyScreen {
+  display: flex; position: fixed; inset: 0; z-index: 100;
+  width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; border: 0; overflow: auto; overscroll-behavior: contain;
+  padding: max(18px,var(--safe-top)) max(18px,var(--safe-right)) max(18px,var(--safe-bottom)) max(18px,var(--safe-left));
+  color: var(--ink); text-align: center;
+  background: linear-gradient(137deg, #fff0cb 0%, transparent 33%),
+              linear-gradient(315deg, #c7f9e5 0%, transparent 33%), var(--paper);
+}
+#safetyScreen::backdrop { background: var(--paper) }
+#safetyScreen::before, #safetyScreen::after, .road-book::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  color: #49260630; background: var(--dots);
+  mask-image: radial-gradient(ellipse 40% 45% at 0 0, black, transparent);
+}
+#safetyScreen::after { rotate: 180deg }
+.safety-print {
+  position: relative; z-index: 1; margin: auto; width: min(100%, 800px);
+  display: grid; justify-items: center; gap: clamp(16px, 3.2vh, 32px);
+}
+.helmet-decal { rotate: -9deg; filter: drop-shadow(2px 4px 0 var(--ink)) }
+.safety-print .helmet-decal {
+  width: clamp(125px, 24vh, 210px); height: auto; aspect-ratio: 18 / 13;
+  background: radial-gradient(circle, var(--yellow) 47%, transparent 48%);
+}
+.road-tag {
+  display: inline-block; font: 900 12px/1.4 var(--display); letter-spacing: .14em;
+  background: var(--ink); color: var(--paper); padding: 3px 12px; transform: skew(-9deg) rotate(-2deg);
+}
+.safety-print .road-tag { font-size: 14px; color: var(--jade) }
+#safetyTitle, #pauseTitle {
+  width: fit-content; position: relative; isolation: isolate; transform: skewX(-6deg);
+  font: 1000 clamp(21px, 7.6vw, 56px)/1.24 var(--display); letter-spacing: .025em;
+}
+#safetyTitle::after, #pauseTitle::after {
+  content: ''; position: absolute; inset: 62% -4% -10%; z-index: -1; background: var(--yellow);
+  clip-path: polygon(2% 30%, 27% 19%, 13% 12%, 96% 1%, 91% 13%, 100% 20%, 97% 53%, 100% 77%, 72% 74%, 82% 90%, 1% 100%, 4% 78%, 0 81%);
+}
+#safetyNote { font-size: clamp(16px, 2.6vw, 19px); line-height: 1.9; color: #403a34; text-wrap: balance }
+#safetyScreen #fault {
+  position: static; transform: none; margin: 0; max-width: 100%; white-space: normal;
+  overflow-wrap: anywhere; font-size: 16px; line-height: 1.6;
+}
+#acceptSafety, .road-book #resume {
+  --lift: 5px; min-height: 64px; padding: 10px 24px; gap: 15px;
+  border-radius: 7px 4px 9px 4px; transform: skewX(-5deg);
+  background: linear-gradient(110deg, #ffffff39, transparent 35%), var(--jade);
+  font: 1000 22px/1.2 var(--display); letter-spacing: .04em;
+}
+#acceptSafety { min-width: 220px; margin-top: 6px }
+#acceptSafety:disabled { background: #ede7db; color: #554f49; cursor: wait; translate: none }
+#acceptSafety:enabled::before {
+  content: ''; width: 15px; height: 8px; border: solid; border-width: 0 0 4px 4px; rotate: -45deg; margin-top: -5px;
+}
+
+/* The field guide: one primary action, a short index, then individual settings pages. */
+#pauseModal.road-book {
+  --gutter: clamp(20px, 4vw, 44px);
+  --edge-x: max(14px, var(--safe-left), var(--safe-right));
+  --edge-y: max(14px, var(--safe-top), var(--safe-bottom));
+  --row: clamp(78px, 11vh, 100px);
+  width: 810px; max-width: calc(100% - 2 * var(--edge-x));
+  max-height: calc(100% - 2 * var(--edge-y)); overflow: auto; overscroll-behavior: contain;
+  padding: 28px var(--gutter) 20px; margin: auto; isolation: isolate;
+  color: var(--ink); background: var(--paper); border: var(--rule); border-radius: 9px 5px 13px 6px;
+  box-shadow: 3px 4px var(--ink), 7px 8px var(--jade), 10px 11px var(--ink), 0 18px 64px #120e214a;
+}
+.road-book::backdrop { background: #161329ac }
+.road-book::before { z-index: -1; mask-image: radial-gradient(ellipse 58% 32% at 53% 0, black, transparent) }
+.book-heading {
+  position: relative; display: grid; grid-template-columns: auto 1fr auto; align-items: center;
+  gap: 12px; padding-bottom: 24px; margin-bottom: 6px;
+}
+.book-heading::after {
+  content: ''; position: absolute; inset: auto -1% 0; height: 6px; background: var(--ink);
+  clip-path: polygon(0 30%, 24% 0, 95% 15%, 100% 44%, 93% 52%, 98% 78%, 55% 56%, 3% 95%, 6% 70%, 0 80%);
+}
+#pauseTitle { margin-top: 6px; font-size: clamp(29px, 5vw, 40px) }
+.book-sticker { position: relative; height: 86px; justify-self: center; width: min(100%, 180px); color: var(--jade) }
+.book-sticker svg { position: absolute; inset: 0; width: 100%; height: 100%; margin: auto }
+.book-sticker .helmet-decal { height: 95% }
+.road-book kbd { font: 900 12px/1.3 var(--display); letter-spacing: .03em; padding: 3px 6px; border: 2px solid; border-radius: 5px }
+.road-book #resume::before, #pauseBack::before {
+  content: ''; border-block: 9px solid transparent; border-left: 14px solid;
+}
+.road-book #pauseBack { min-height: 48px; gap: 12px; padding-inline: 18px; font-size: 18px; background: var(--yellow) }
+.title-active .road-book #resume::before, #pauseBack::before { border-left: none; border-right: 12px solid }
+.road-book .book-entry, .road-book #openGarage, #systemSettings button, .road-book :is(#pauseRestart,#openRuns) {
+  display: flex; align-items: center; justify-content: start; gap: 18px;
+  width: 100%; min-height: var(--row); padding: 6px 14px;
+  background: transparent; box-shadow: none; border: 0; border-radius: 0;
+  font-size: 21px; text-align: left; translate: none;
+}
+#pauseHome .book-entry + .book-entry, #systemSettings button + button { border-top: 1px dashed #74695a77 }
+.road-book .book-entry svg, .road-book #openGarage svg {
+  flex: none; width: 38px; height: 38px; stroke: var(--ink); stroke-width: 3;
+  stroke-linecap: round; stroke-linejoin: round; fill: none; rotate: -5deg;
+}
+.book-entry span { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.book-entry small, .road-book #garageSummary { color: #564e47; font-size: 15px; font-weight: 700; white-space: normal }
+.book-entry::after, .road-book #openKeybinds::after {
+  content: ''; width: 9px; height: 9px; border: solid; border-width: 3px 3px 0 0; rotate: 45deg; flex: none;
+}
+.book-links { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 2px solid; padding-top: 12px }
+.road-book :is(#pauseRestart,#openRuns), .book-links a {
+  display: inline-flex; align-items: center; width: auto; min-height: 44px; padding: 4px 12px;
+  font-size: 15px; color: #50483e; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: .3em;
+}
+.book-links a { margin-left: auto }
+
+/* A single marked choice per line, with adjacent color samples for weather. */
+.drive-line { display: grid; gap: 12px; padding: 17px 0 }
+.drive-line + .drive-line { border-top: 1px dashed #74695a77 }
+.drive-line h3 { font-size: 17px; border-left: 6px solid var(--jade); padding-left: 9px; line-height: 1.15 }
+.drive-choices { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px }
+.camera-choices { grid-template-columns: repeat(4,minmax(0,1fr)) }
+#pauseWeather { grid-template-columns: repeat(6,minmax(0,1fr)) }
+.drive-choices button {
+  min-height: 50px; padding: 6px 2px; border: 2px solid #998f80; box-shadow: none;
+  background: #fffcf6; font-size: 16px; gap: 6px;
+}
+.mode-choices button { flex-direction: column; min-height: 74px; font-size: 19px }
+.mode-choices small { font-size: 13px; font-weight: 700 }
+#pauseWeather i { width: 14px; height: 14px; border-radius: 50%; background: var(--swatch); border: 2px solid; flex: none }
+.drive-choices button[aria-pressed=true] { background: var(--jade); border-color: var(--ink); box-shadow: 3px 3px var(--ink) }
+#systemSettings button { min-height: calc(var(--row) * .86) }
+#systemSettings button[aria-pressed]::after {
+  content: '关闭'; margin-left: auto; padding: 6px 12px 6px 35px; font-size: 15px;
+  border: 2px solid; border-radius: 22px; background: radial-gradient(circle at 16px, var(--ink) 8px, transparent 8.5px), #eee7d9;
+}
+#systemSettings button[aria-pressed=true]::after {
+  content: '开启'; padding-inline: 12px 35px;
+  background: radial-gradient(circle at calc(100% - 16px), var(--ink) 8px, transparent 8.5px), var(--jade);
+}
+.road-book #openKeybinds small { margin-left: auto; font-size: 13px; padding: 4px 7px }
+.road-book #openKeybinds svg { width: 32px; fill: none }
+@media (hover: hover) {
+  .road-book :is(.book-entry, #openGarage, #systemSettings button, #pauseRestart, a, .drive-choices button[aria-pressed=false]):hover { background-color: #ffedac }
+  #acceptSafety:enabled:hover, .road-book #resume:hover { background: var(--yellow) }
+}
+.road-book :is(.book-entry, #openGarage, #systemSettings button, #pauseRestart, a):active { background-color: #b6f5d9 }
+:is(#safetyScreen,#pauseModal) :focus-visible { outline: 3px solid #5546b4; outline-offset: 4px }
+
+/* Narrow books stack the summaries, with full-width confirmation below the masthead. */
+@media (max-width: 660px) {
+  #pauseModal.road-book { --gutter: clamp(14px, 5vw, 24px); padding-block: 22px 14px }
+  .book-heading { grid-template-columns: 1fr auto; gap: 18px; padding-bottom: 20px }
+  .book-sticker { width: 104px; height: 70px }
+  .road-book:not([data-page=home]) .book-sticker { display: none }
+  .road-book #resume { grid-column: 1/-1; min-height: 56px; font-size: 20px }
+  .road-book #pauseBack { padding-inline: 12px; min-height: 44px; font-size: 16px }
+  .road-book #pauseBack kbd { display: none }
+  .road-book .book-entry, .road-book #openGarage, #systemSettings button { gap: 12px; padding-inline: 4px; font-size: 19px }
+  .book-entry span { flex-direction: column; align-items: start; gap: 5px }
+  .book-entry small, .road-book #garageSummary { font-size: 14px }
+  .book-links { padding-top: 6px }
+  .drive-line { padding-block: 14px }
+  .drive-choices { gap: 9px }
+  .camera-choices { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  #pauseWeather { grid-template-columns: repeat(3,minmax(0,1fr)) }
+  .drive-choices button { min-height: 46px; font-size: 15px }
+  .mode-choices button { min-height: 74px; font-size: 17px }
+  .mode-choices small { font-size: 12px; text-wrap: balance }
+}
+@media (max-height: 590px) {
+  .safety-print { gap: 12px }
+  .safety-print .helmet-decal { width: 112px }
+  #safetyTitle { font-size: clamp(21px, 7.6vw, 36px) }
+  #safetyNote { font-size: 16px; line-height: 1.6 }
+  #acceptSafety { min-height: 48px; font-size: 18px }
+}
+@media (max-height: 450px) and (min-width: 560px) {
+  .safety-print { grid-template-columns: 24% 1fr; align-items: center; gap: 14px 6px }
+  .safety-print .helmet-decal { grid-area: 1 / 1 / 5 / 2; width: 100% }
+  #safetyTitle { font-size: clamp(24px, 4.7vw, 38px) }
+  #safetyNote { font-size: clamp(15px, 2.1vw, 17px) }
+}
+
+/* Personal challenge history, shared by the road book and settlement. */
+#runsModal { width: 480px }
+.runs-caption { margin: 12px 0; font-size: 14px }
+#runList { margin: 0; padding: 0; font-variant-numeric: tabular-nums; list-style: none }
+#runList li {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center;
+  padding: 9px 8px; border-bottom: 1px dashed #74695a80;
+}
+#runList li:first-child { background: var(--yellow); border-bottom: 2px solid }
+#runList b { background: var(--ink); color: var(--paper); padding: 2px 5px; transform: skewX(-7deg) }
+#runList strong { font: 900 clamp(16px,4vw,22px)/1.1 var(--display); overflow-wrap: anywhere }
+#runList time, #saveStatus { font-size: 12px; color: #50483e }
+#saveStatus { margin: 12px 0 0; text-align: right }
+#runsEmpty { text-align: center; padding: 20px 0; background: var(--cream) }
+@media (max-width: 390px) {
+  .road-book .book-links :is(#pauseRestart,#openRuns,a) { padding-inline: 3px; font-size: 13px }
+  #runList li { gap: 5px; padding-inline: 3px }
+  #runList time { font-size: 11px }
+}
+@media (max-height: 440px) {
+  #runsModal { padding: 14px 12px 8px; inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 12px) }
+  #runsModal .atlas-heading small { display: none }
+  #closeRuns { min-height: 34px; padding-block: 4px }
+  .runs-caption, #saveStatus { margin: 5px 0 0; font-size: 12px }
+  #runList { margin-top: 5px }
+  #runList li { padding-block: 3px }
+  #runList strong { font-size: 17px }
+  @media (max-height: 360px) {
+    .runs-caption, #saveStatus, #runList { margin-top: 3px }
+    #runList li { padding-block: 2px }
+    #runList b { font-size: 14px; padding-block: 1px }
+  }
+}
+
+/* A short landscape viewport gets a single-line masthead and three horizontal lanes. */
+@media (min-width: 560px) and (max-height: 590px) {
+  #pauseModal.road-book {
+    --gutter: clamp(12px, 3vw, 30px); --row: clamp(42px, 14vh, 76px);
+    inset: var(--safe-top) 0 var(--safe-bottom);
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 12px);
+    padding-block: clamp(7px, 2.5vh, 18px) 6px;
+    box-shadow: 2px 2px var(--ink), 5px 5px var(--jade), 7px 7px var(--ink);
+  }
+  .book-heading { grid-template-columns: auto 1fr auto; gap: 10px; padding-bottom: 12px; margin-bottom: 1px }
+  .book-heading .road-tag { display: none }
+  #pauseTitle { margin: 0; font-size: clamp(24px, 7.6vh, 34px) }
+  .book-sticker, .road-book:not([data-page=home]) .book-sticker { display: block; height: clamp(44px, 13vh, 66px) }
+  .road-book #resume, .road-book #pauseBack {
+    --lift: 3px; grid-column: auto; gap: 10px; min-height: clamp(42px, 12vh, 54px);
+    font-size: 18px; padding: 5px 16px;
+  }
+  .road-book .book-entry, .road-book #openGarage, #systemSettings button {
+    padding: 4px 8px; gap: 12px; font-size: 17px;
+  }
+  .book-entry span { flex-direction: row; align-items: center }
+  .book-entry small, .road-book #garageSummary { font-size: 14px }
+  .road-book .book-entry svg, .road-book #openGarage svg { width: 29px; height: 29px }
+  .book-links { padding-top: 2px }
+  .road-book :is(#pauseRestart,#openRuns), .book-links a { min-height: clamp(32px, 10vh, 42px); font-size: 14px }
+  .drive-line { grid-template-columns: auto 1fr; align-items: center; gap: 10px; padding-block: clamp(6px, 2.3vh, 14px) }
+  .drive-line h3 { font-size: 15px; padding-left: 6px; border-width: 4px }
+  .drive-choices { gap: 7px }
+  .camera-choices { grid-template-columns: repeat(4,minmax(0,1fr)) }
+  #pauseWeather { grid-template-columns: repeat(6,minmax(0,1fr)) }
+  .drive-choices button { min-height: clamp(40px, 12.5vh, 52px); font-size: 14px; padding-block: 4px; gap: 4px }
+  .mode-choices button { flex-direction: row; gap: 8px; font-size: 16px }
+  .mode-choices small { font-size: 12px }
+  #pauseWeather i { width: 11px; height: 11px }
+  #systemSettings button { min-height: clamp(44px, 14vh, 68px) }
+  #systemSettings button[aria-pressed]::after { padding-block: 4px; font-size: 14px }
+  @media (max-height: 360px) {
+    #pauseModal.road-book { --row: 42px; padding-block: 6px 4px }
+    .book-heading { padding-bottom: 8px }
+    .book-sticker, .road-book:not([data-page=home]) .book-sticker { height: 40px }
+    .road-book #resume, .road-book #pauseBack { min-height: 38px; padding-block: 3px }
+    .road-book :is(#pauseRestart,#openRuns), .book-links a { min-height: 36px }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .road-book[open] .book-page, .safety-print { animation: ink-arrival .18s ease-out }
+  @keyframes ink-arrival { from { opacity: .4; transform: translateY(5px) } }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(#pauseModal,#safetyScreen) button { transition: none; translate: none }
+}

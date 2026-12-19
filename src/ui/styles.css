@@ -363,7 +363,7 @@ footer {
   font-size: 38px; background: var(--energy), linear-gradient(168deg,#ff690c,#ef1908 56%,#9b0d21);
   animation: ignite .18s cubic-bezier(.23,.83,.52,1.32);
 }
-#overloadBanner:has(#overloadBonus:not([hidden])) { margin-right: 1.66em }
+.race-alerts #overloadBanner:has(#overloadBonus:not([hidden])) { margin-right: 1.66em }
 #overloadLabel { text-shadow: .065em .085em var(--ink); font-weight: 1000 }
 .extreme #overloadLabel { color: #ffef95; -webkit-text-stroke: .14em var(--ink); paint-order: stroke fill; letter-spacing: .04em }
 .fire-crown { position: absolute; width: 116%; height: 1.3em; bottom: 70%; left: -8%; z-index: -1; overflow: visible }
@@ -419,7 +419,7 @@ footer {
   background-color: var(--orange); padding: 10px 16px; font-size: 16px; gap: 10px; --lift: 4px;
 }
 .atlas-resume::before { content: ''; border: 6px solid transparent; border-left: 9px solid; border-right: none }
-#closeGuide::before, #closeKeybinds::before, #closeGarage::before, .title-active #resume::before { border-left: none; border-right: 9px solid }
+#closeRuns::before, #closeGuide::before, #closeKeybinds::before, #closeGarage::before, .title-active #resume::before { border-left: none; border-right: 9px solid }
 .atlas-panel fieldset, .atlas-actions, .guide-grid, .settle-actions {
   display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px;
   border: 0; min-width: 0; margin: 15px 0 0; padding: 0;
@@ -584,7 +584,7 @@ footer {
 .settle-stat div { margin-top: 3px; white-space: nowrap }
 .settle-stat b { font: 900 17px/1.1 var(--display) }
 .settle-stat small { margin-left: 3px; color: #c63300 }
-.settle-actions { grid-template-columns: 1.9fr 1fr; margin-top: 17px }
+.settle-actions { grid-template-columns: 1.45fr 1fr 1fr; margin-top: 17px }
 .settle-hint { margin-top: 13px; font-size: 12px; text-align: center }
 
 /* Rotate reminder is a driving aid, never a gate in front of the cover. */
@@ -617,7 +617,11 @@ footer {
   .burn-fuse { height: 4px }
 }
 @media (hover:none) and (pointer:coarse), (max-width:900px), (max-height:520px) {
-  :root { --meter: 138px; --bar-top: max(10px,var(--safe-top)); --pad-base: max(15px,var(--safe-bottom)); --pedal: 92px }
+  :root {
+    --meter: 138px; --bar-top: max(10px,var(--safe-top)); --pad-base: max(15px,calc(var(--safe-bottom) + 6px));
+    --pedal: 92px; --short-pedal: 68px; --pad-gap: clamp(8px, 2vw, 14px);
+    --pad-height: calc(var(--pedal) + var(--short-pedal) + var(--pad-gap));
+  }
   .station, .dashboard-head, .speed input, .route, .score, footer, #menu, .weather-board kbd { display: none }
   .identity { top: var(--bar-top); left: max(9px,var(--safe-left)); width: var(--meter) }
   .instruments { padding: 4px 7px 6px; box-shadow: 3px 3px var(--ink); border-radius: 5px }
@@ -646,7 +650,7 @@ footer {
   #mobileMute[aria-pressed=true] .m-slash { display: none }
   .weather-board {
     display: none; top: calc(var(--bar-top) + 58px); right: max(11px,var(--safe-right)); width: min(280px, 92vw);
-    max-height: calc(100dvh - var(--bar-top) - 70px - var(--pad-base) - var(--pedal));
+    max-height: calc(100dvh - var(--bar-top) - 70px - var(--pad-base) - var(--pad-height));
     z-index: 35; padding: 16px 11px 10px; overflow: auto; overscroll-behavior: contain; --band: 8px;
   }
   .weather-board.open { display: block; animation: enter .15s ease-out }
@@ -657,19 +661,52 @@ footer {
   #eventBar { padding: 5px 9px; font-size: 12px }
   body:has(.weather-board.open) .race-alerts { display: none }
   .touch-controls {
-    display: flex; justify-content: space-between; align-items: flex-end; inset: auto 0 0; pointer-events: none; z-index: 20;
-    padding: 0 max(16px,var(--safe-right)) var(--pad-base) max(16px,var(--safe-left));
+    display: flex; justify-content: space-between; align-items: flex-end; gap: var(--pad-gap);
+    inset: calc(var(--bar-top) + 132px) 0 0; pointer-events: none; z-index: 9;
+    padding: 0 max(16px,calc(var(--safe-right) + 8px)) var(--pad-base) max(16px,calc(var(--safe-left) + 8px));
   }
-  .steer-pad, .pedal-pad { display: flex; align-items: flex-end; gap: 11px }
+  #touchSteerPad {
+    position: relative; align-self: stretch; width: 45vw; min-width: 0; overflow: clip;
+    display: flex; align-items: flex-end; padding: 0 0 8px 3px;
+    pointer-events: auto; touch-action: none; -webkit-touch-callout: none;
+    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  #touchSteerPad > * { pointer-events: none }
+  .swipe-hint {
+    position: relative; display: flex; align-items: center; gap: 5px; white-space: nowrap;
+    padding: 3px 6px; border: var(--rule); border-radius: 10px 3px; rotate: -3deg;
+    background: var(--paper); box-shadow: 3px 3px var(--ink);
+    font: italic 900 clamp(12px, 3.5vw, 15px)/1 var(--display);
+  }
+  .swipe-hint::before {
+    content: ''; position: absolute; inset: 0; color: #1414181c; background: var(--dots);
+  }
+  .swipe-hint b {
+    display: grid; place-items: center; width: 1.1em; height: 1em; border-radius: 5px 2px;
+    background: var(--yellow); font: 900 21px/1 Arial, sans-serif; --kick: -5px;
+  }
+  #swipeRight { background: var(--orange); --kick: 5px }
+  .swipe-hint .at-edge { opacity: .32 }
+  .swipe-hint .kick { animation: swipe-kick .18s ease-out }
+  @keyframes swipe-kick {
+    20% { transform: translateX(var(--kick)) scale(1.15); opacity: 1; background-color: var(--jade) }
+  }
+  #swipeDot {
+    position: absolute; left: 0; top: 0; margin: -10px; width: 20px; height: 20px; border-radius: 50%;
+    background: #00e5a09e; border: 2px solid var(--paper); box-shadow: 0 0 0 2px #14141888, 0 0 0 8px #fff9ed38;
+  }
+  .hand-pad {
+    flex: none; display: grid; grid-template-areas: ". overload" "brake throttle";
+    align-items: end; justify-items: end; gap: var(--pad-gap);
+  }
   .touch-btn {
     pointer-events: auto; touch-action: none; -webkit-touch-callout: none;
-    flex-direction: column; width: clamp(58px,10vw,85px); height: 68px; border-radius: 10px; --lift: 5px;
+    flex-direction: column; width: clamp(58px,10vw,85px); height: var(--short-pedal); border-radius: 10px; --lift: 5px;
     font-size: 13px; background-image: linear-gradient(165deg,#ffffff52 35%,transparent 35%);
   }
   .touch-btn b { font: 900 21px/1 sans-serif }
-  .touch-btn.at-edge b { opacity: .45 }
   #touchOverload {
-    color: var(--paper); text-shadow: 1px 2px var(--ink); transform: skew(-6deg) rotate(-3deg); gap: 0;
+    grid-area: overload; color: var(--paper); text-shadow: 1px 2px var(--ink); gap: 0;
     background: var(--energy),linear-gradient(145deg,#ff7c09,#ed1b0a 64%); font: italic 1000 16px/1.2 var(--display);
     border-radius: 16px 4px; box-shadow: 4px 4px var(--ink),0 0 12px #ff4909;
   }
@@ -682,26 +719,29 @@ footer {
   }
   #touchOverload.burning { animation: vent .32s infinite alternate }
   @keyframes vent { to { box-shadow: 3px 3px var(--ink),0 0 17px 4px #ff4209; scale: 1.04 } }
-  .brake-btn { background-color: var(--red) }
-  .throttle-btn { background-color: var(--orange); height: var(--pedal) }
-  .touch-btn.active { background-color: var(--jade); translate: 3px 3px }
+  .brake-btn { grid-area: brake; background-color: var(--red) }
+  .throttle-btn { grid-area: throttle; background-color: var(--orange); height: var(--pedal) }
+  .touch-btn.active { background-color: var(--jade); translate: 2px 2px }
 }
 @media (max-width: 640px) {
   .race-alerts { top: calc(var(--bar-top) + 119px); width: calc(100vw - 32px) }
-  .weather-board { top: calc(var(--bar-top) + 116px); max-height: calc(100dvh - var(--bar-top) - 126px - var(--pad-base) - var(--pedal)) }
+  .weather-board { top: calc(var(--bar-top) + 116px); max-height: calc(100dvh - var(--bar-top) - 126px - var(--pad-base) - var(--pad-height)) }
   .mobile-bar { gap: 5px }
   .m-btn { font-size: 9px; height: 42px; --lift: 2px }
-  .touch-btn { width: 16vw }
+  .touch-btn { width: clamp(44px, 16vw, 74px) }
   #touchOverload { padding-inline: 2px; font-size: 14px }
-  .touch-btn.active { translate: 2px 2px }
 }
 @media (max-width: 374px) {
   :root { --meter: 128px }
-  .mobile-bar { display: grid; grid-template-columns: repeat(3,1fr); gap: 5px }
-  .m-btn { flex-direction: row; width: 14vw; height: 35px; font-size: 10px }
-  .m-btn svg, .m-dot, .m-btn .pause-icon { width: 12px; height: 12px; margin: 0 }
   .speed output { font-size: 24px }
   .touch-btn { padding-inline: 2px }
+}
+
+/* The pause menu still exposes the less frequent shortcuts on small phones. */
+@media (orientation: portrait) and (max-width: 520px) {
+  #mobileMute, #mobileRestart { display: none }
+  @media (max-width: 399px) { #mobileMode { display: none } }
+  @media (max-width: 374px) { #drawerToggle { display: none } }
 }
 
 /* Portrait cover and dialogs. */
@@ -753,7 +793,8 @@ footer {
   .settle-bar-row { grid-template-columns: 1fr; gap: 5px; padding: 6px 10px }
   .settle-track { height: 11px }
   .settle-stats { grid-template-columns: 1fr 1fr }
-  .settle-actions { grid-template-columns: 1.6fr 1fr }
+  .settle-actions { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px }
+  .settle-actions kbd { display: none }
   .settle-actions button { padding: 10px 4px; font-size: 14px }
 }
 @media (max-width: 355px) {
@@ -767,7 +808,7 @@ footer {
 }
 
 /* Wide, short screens: two-page cover spread and compact sheets. */
-@media (min-width: 600px) and (max-height: 560px) {
+@media (min-width: 560px) and (max-height: 560px) {
   #startScreen { padding-block: max(12px,var(--safe-top)) max(13px,calc(var(--safe-bottom) + 5px)) }
   .title-stack {
     display: grid; grid-template-columns: .94fr 1.06fr; align-items: center; gap: 5%;
@@ -789,17 +830,23 @@ footer {
   .title-links svg { width: 21px; height: 21px }
   .title-hints { font-size: 11px; padding: 5px 12px; margin-top: 0 }
 }
+@media (min-width: 560px) and (max-height: 390px) {
+  .title-stack { padding-block: 9px 13px }
+  .start-actions { gap: 12px }
+  #startGame { min-height: 54px }
+  .title-modes button { min-height: 60px; font-size: 16px }
+  @media (pointer: coarse) { .title-hints { display: none } }
+}
 @media (max-height: 520px) {
-  :root { --pedal: 72px }
-  .touch-btn:not(.throttle-btn) { height: 58px }
+  :root { --pedal: 72px; --short-pedal: 58px }
   .touch-btn { font-size: 12px; gap: 2px }
   #touchOverload { padding-block: 2px; font-size: 13px }
   #touchOverload svg { width: 21px; height: 21px }
   .weather-board { padding: 10px 10px 7px; --band: 6px }
   @media (min-width: 641px) {
-    .weather-board { top: calc(var(--bar-top) + 54px); max-height: calc(100dvh - var(--bar-top) - 62px - var(--pad-base) - var(--pedal)) }
+    .weather-board { top: calc(var(--bar-top) + 54px); max-height: calc(100dvh - var(--bar-top) - 62px - var(--pad-base) - var(--pad-height)) }
   }
-  /* Keep all three shortcut rows above the pedals, even with a home indicator. */
+  /* Short drawers can scroll above the two pedal rows. */
   .weather-board.open { display: grid; grid-template-columns: auto 1fr; grid-auto-rows: max-content; column-gap: 9px }
   .weather-board :is(.board-title, .presets, .tools) { grid-column: 1/-1 }
   .board-title span { font-size: 16px }
@@ -839,13 +886,18 @@ footer {
   .atlas-panel .atlas-cameras { grid-template-columns: repeat(4,1fr) }
   .atlas-modes button, .atlas-switches button { flex-direction: row; gap: 6px }
   .guide-grid { grid-template-columns: 1fr 1fr }
-  .settlement-overlay { padding-block: max(44px,var(--safe-top)) max(14px,var(--safe-bottom)) }
+  .settlement-overlay { padding-block: max(12px,var(--safe-top)) max(14px,var(--safe-bottom)) }
   .settlement-card { width: min(100%,668px); padding: 19px 15px 9px; background-size: 100% 9px }
   .settle-title-group { display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: baseline; gap: 12px }
   .settle-head h2 { margin-top: 0; font-size: 19px }
   .settle-eyebrow { font-size: 9px }
-  .settle-badge { top: -44px; right: -10px; width: 91px; font-size: 9px }
-  .settle-badge b { font-size: 13px }
+  .settle-badge {
+    top: 14px; right: 14px; width: auto; aspect-ratio: auto; rotate: none; padding: 3px 9px;
+    font-size: 10px; background: var(--yellow); border: 2px solid; border-radius: 4px;
+  }
+  .settle-badge svg { display: none }
+  .settle-badge span { transform: none }
+  .settle-badge b { display: inline; font-size: 13px }
   .settle-main { grid-template-columns: .85fr 1.15fr; margin-top: 9px; gap: 11px }
   .settle-hero { flex-direction: column; align-items: flex-start; padding: 8px 12px; gap: 5px }
   .settle-total, .settle-best { font-size: 11px }
@@ -860,7 +912,23 @@ footer {
   .settle-stat b { font-size: 14px }
   .settle-actions { margin-top: 9px }
   .settle-actions button { font-size: 13px; padding: 6px }
-  .settle-hint { font-size: 11px; margin-top: 8px }
+  .settle-hint { font-size: 11px; margin-top: 6px }
+  @media (pointer: coarse), (max-height: 360px) {
+    #settleRestartHint, .settle-actions kbd { display: none }
+  }
+  @media (max-height: 360px) {
+    .settlement-card { padding-block: 14px 8px }
+    .settle-badge { top: 11px }
+    .settle-main { margin-top: 6px }
+    .settle-hero { padding: 4px 9px; gap: 2px }
+    .settle-total output { font-size: clamp(24px,5.1vw,32px) }
+    .settle-breakdown { gap: 4px }
+    .settle-bar-row { padding: 2px 6px; grid-template-columns: 53% 1fr }
+    .settle-stats { margin-top: 7px }
+    .settle-stat { display: flex; justify-content: center; align-items: baseline; gap: 4px; padding: 5px 1px }
+    .settle-stat div { margin: 0 }
+    .settle-actions button { min-height: 37px }
+  }
 }
 @media (max-width: 940px), (max-height: 560px) {
   #garageModal { padding: 18px 12px 13px; background-size: 100% 9px }
@@ -922,6 +990,63 @@ footer {
   .paint-list small { display: none }
   .paint-swatch { height: 15px }
 }
+/* The road stays clear from the horizon down to the rider. Dock all driving
+   messages in the same two side rails as the instruments and quick actions. */
+@media (orientation: landscape) and (pointer: coarse),
+       (orientation: landscape) and (max-width: 900px),
+       (orientation: landscape) and (max-height: 520px) {
+  :root {
+    --bar-top: max(9px, calc(var(--safe-top) + 4px));
+    --hud-right: max(11px, calc(var(--safe-right) + 6px));
+    --rail: min(198px, calc(32vw - var(--hud-right)));
+    --pad-base: max(14px, calc(var(--safe-bottom) + 7px));
+  }
+  .identity { left: max(9px, calc(var(--safe-left) + 4px)) }
+  .instruments { rotate: none; pointer-events: none }
+  .instruments:is(.burning,.thrusting) .od-meter { display: none }
+  .instruments #overloadBanner, .instruments #overloadBanner.extreme {
+    display: flex; align-items: center; justify-content: space-between; gap: 2px;
+    margin: 5px 0 0; min-width: 0; padding: 4px 3px 7px; font: 900 11px/1.1 var(--display);
+    border-width: 2px; box-shadow: none; transform: none; animation: none;
+  }
+  .instruments #overloadBanner :is(.fire-crown, #overloadChain, svg) { display: none }
+  .instruments .extreme #overloadLabel { letter-spacing: 0; -webkit-text-stroke: 0 }
+  .instruments .burn-stats { font: 900 12px/1 Arial,sans-serif; padding: 0 }
+  .instruments .burn-fuse { height: 4px }
+  .instruments #overloadBonus {
+    display: block; position: static; width: auto; aspect-ratio: auto; rotate: none; translate: none;
+    font-size: 0; padding: 1px 3px; background: var(--yellow); border-radius: 3px;
+  }
+  .instruments #overloadBonus b { font-size: 12px; color: var(--ink); text-shadow: none }
+  .mobile-bar { display: flex; gap: 6px; right: var(--hud-right) }
+  .m-btn { width: 46px; height: 44px; --lift: 3px }
+  #mobileMute, #mobileRestart { display: none }
+  .race-alerts {
+    left: auto; right: var(--hud-right); top: calc(var(--bar-top) + 54px);
+    width: var(--rail); align-items: flex-end; transform: none;
+  }
+  .race-alerts #eventBar, .race-alerts #rewardToast {
+    max-width: 100%; text-align: left; text-wrap: balance; overflow-wrap: anywhere;
+    padding: 6px 8px; font-size: clamp(11px,1.6vw,14px); line-height: 1.35;
+    transform: none; border-width: 2px; box-shadow: 3px 3px var(--ink); animation: none;
+  }
+  .race-alerts #eventBar:not(.crash,.extreme) { border-left: 5px solid var(--orange) }
+  .race-alerts #rewardToast small { font-size: 10px }
+  .weather-board { top: calc(var(--bar-top) + 54px); max-height: calc(100dvh - var(--bar-top) - 62px - var(--pad-base) - var(--pad-height)) }
+  #touchSteerPad { width: 42vw }
+  .touch-btn { width: clamp(44px, 11vw, 85px) }
+  .launching :is(.identity, .mobile-bar) { animation: none }
+  @media (max-width: 769px) { #mobileMode { display: none } }
+  @media (max-width: 599px) { #drawerToggle { display: none } }
+  @media (max-height: 350px) {
+    .instruments { padding-block: 3px }
+    .speed output { font-size: 23px }
+    .race-stats { line-height: 1.1 }
+    #lanes { margin-top: 3px }
+    #lanes i { height: 6px }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important }
 }

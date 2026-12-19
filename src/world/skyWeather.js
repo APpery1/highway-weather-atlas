@@ -169,7 +169,7 @@ const particleVertex=precision+`
 in vec3 position;in vec4 seed;
 uniform mat4 viewMatrix,projectionMatrix;
 uniform vec3 cameraPosition,uTravel,uRainPhase,uMistPhase;
-uniform float uDeckY;
+uniform float uDeckY,uShelter;
 uniform float uKind,uTime,uWind,uSpeedNorm,uAmount;
 out vec2 vQuad;out float vOpacity,vVariant;
 void main(){
@@ -206,7 +206,7 @@ void main(){
   eye.xy+=(axis*position.y*size.y+vec2(axis.y,-axis.x)*position.x*size.x);
   vQuad=position.xy;
   gl_Position=projectionMatrix*eye;
-  vOpacity*=smoothstep(s-.05,s+.015,uAmount);
+  vOpacity*=smoothstep(s-.05,s+.015,uAmount)*(1.-smoothstep(.05,.85,uShelter));
 }`;
 const particleFragment=precision+fxDepth+`
 in vec2 vQuad;in float vOpacity,vVariant;
@@ -218,7 +218,7 @@ void main(){
   if(uKind>.5 && uKind<1.5)tint=vec3(.91,1.02,1.13);
   if(uKind>1.5 && uKind<2.5)tint=vec3(.85,.93,.93);
   if(uKind>2.5 && uKind<3.5)tint=mix(vec3(.16,.13,.055),vec3(.52,.36,.21),vVariant);
-  if(uKind>3.5){tint=uKind>4.5?vec3(.89,.98,1.04):uMist;shape=pow(max(0.,1.-dot(q,q)),2.);}
+  if(uKind>3.5){tint=uKind>4.5?vec3(.89,.98,1.04):uMist;shape=pow(max(1e-6,1.-dot(q,q)),2.);}
   float a=vOpacity*shape*softVisibility(uKind>3.5?1.7:.44);
   if(a<.003)discard;result=vec4(tint*(1.+uFlash*.65),a);
 }`;

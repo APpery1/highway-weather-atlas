@@ -2094,7 +2094,7 @@ void main(){
   if(vAlpha<=.002) discard;
   float r2=dot(vQuad,vQuad);
   if(r2>=1.) discard;
-  float soft=exp(-r2*3.1)*smoothstep(1.,.12,sqrt(r2));
+  float soft=exp(-r2*3.1)*(1.-smoothstep(.12,1.,sqrt(r2)));
   float grain=.78+.22*sin(vQuad.x*14.+vQuad.y*17.);
   vec3 waterCol=mix(vec3(.52,.68,.76),uMist*1.15+vec3(.24,.38,.44),.55)*(.48+.52*uDay+.32*uLamps+.25*uFlash);
   vec3 snowCol=mix(vec3(.86,.93,.98),uMist*1.15+vec3(.32,.36,.40),.32)*(.72+.35*uDay+.22*uLamps);
@@ -2699,8 +2699,9 @@ void main(){
 
   // Update wet road water spray / blizzard snow powder wake pool (fxGround).
   function updateSprayPool(dt, speedKmh, latSlip, weatherState) {
-    const wet = weatherState?.wet ?? 0;
-    const snow = weatherState?.snowCover ?? 0;
+    const exposure = 1 - u.uShelter.value;
+    const wet = (weatherState?.wet ?? 0) * exposure;
+    const snow = (weatherState?.snowCover ?? 0) * exposure;
     const windVal = weatherState?.wind ?? 0;
     const surface = Math.max(wet, snow);
     const active = speedKmh > 18 && surface > 0.15;
@@ -2756,7 +2757,7 @@ void main(){
         sprayQuadPos[p3 + 1] = spY[i];
         sprayQuadPos[p3 + 2] = spZ[i];
         sprayMeta[p3] = sz;
-        sprayMeta[p3 + 1] = alpha;
+        sprayMeta[p3 + 1] = alpha * exposure;
         sprayMeta[p3 + 2] = spSnow[i];
       }
     }
@@ -2892,7 +2893,11 @@ void main(){
 
   // Update smart 4-mode headlight/fog-light system & volumetric cones.
   function updateHeadlights(dt, weatherState) {
-    const mode = weatherState?.headlight || 'daytime';
+    let mode = weatherState?.headlight || 'daytime';
+    if (u.uShelter.value > .25) {
+      if (mode === 'daytime') mode = 'low';
+      else if (mode === 'fog') mode = 'low-fog';
+    }
     headlightMode = mode;
 
     let targetMain = 0;
@@ -2974,8 +2979,8 @@ void main(){
     vapor.scale.set(span, span, 1 + .33 * vaporScale);
     const turbo = smoothstep(155, 212, speedKmh);
     const wet = weatherState?.wet ?? 0;
-    const lamps = weatherState?.lamps ?? 0.5;
-    const day = clamp(weatherState?.day ?? u.uDay?.value ?? 0, 0, 1);
+    const lamps = Math.max(weatherState?.lamps ?? 0.5, .92 * u.uShelter.value);
+    const day = clamp(weatherState?.day ?? u.uDay?.value ?? 0, 0, 1) * (1 - u.uShelter.value);
 
     // Ghostfire wheel rim & chassis underglow neon pulse accelerates with speed!
     const neonFreq = 3.2 + speedNorm * 14.0;

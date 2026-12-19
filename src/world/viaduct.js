@@ -1,17 +1,24 @@
 import * as T from 'three';
-import { CHUNK_LENGTH as L, sampleTrack, roadCrown, getSectionTheme } from './trackMath.js';
+import { CHUNK_LENGTH as L, ROUTE_PERIOD, sampleTrack, roadCrown, getSectionTheme,
+  ROUTE_CHUNKS, BRIDGE, TUNNEL, RAMP, LOWER_CROSSING, sampleLowerCrossing, sampleUpperDeck, UPPER_END } from './trackMath.js';
 import { createCelMRTMaterial,createViaductDeckMRTMaterial,createBarrierGlass,createMarkerMaterial,
   createSignMRTMaterial,createLowerTrafficMaterial,createLampHalo } from '../graphics/mrtMaterials.js';
 
 const mod=(x,n)=>(x%n+n)%n, V=(x,y,z)=>new T.Vector3(x,y,z);
+const upperChunk=RAMP.center/L,lowerChunk=Math.floor(LOWER_CROSSING/L);
+const galleryFirst=TUNNEL.first+1,galleryLast=TUNNEL.last-1;
 const STEPS=16, WIDTHS=[-7.2,-3.6,0,3.6,7.2], SLOTS=15;
 const amber=[1.8,.93,.32],pearl=[1.42,1.58,1.48],jade=[.20,1.05,.76],red=[2.6,.032,.018];
+const cyan=[.045,1.47,2.25],ice=[.79,1.7,1.94],ocean=[.025,.63,.98];
+// Integral chunk origins and a shared 2^-17 metre lattice make the two Float32
+// encodings of every common cut identical in world space (including the vault).
+const snap=x=>Math.round(x*131072)/131072;
 
 // Each batch is a chunk-local vertex buffer, not a hierarchy of individual bolts/posts.
 class Batch{
   p=[]; n=[]; uv=[]; c=[]; index=[];
   vertex(v,n,u=0,w=0,color){
-    this.p.push(v.x,v.y,v.z);this.n.push(n.x,n.y,n.z);this.uv.push(u,w);
+    this.p.push(snap(v.x),snap(v.y),snap(v.z));this.n.push(n.x,n.y,n.z);this.uv.push(u,w);
     if(color)this.c.push(...color);
   }
   quad(a,b,c,d,uv=[0,0,1,0,1,1,0,1],color){
@@ -47,8 +54,239 @@ function strut(batch,a,b,width,depth=width,color=null,round=false){
     batch.quad(...top,undefined,color);
   }
 }
+// Four facets per half-vault. Expand the haunches sideways and the crown
+// upwards; the same sections define both the shell and the bevelled end rings.
+const vault=[[0,7.84],[2.62,7.62],[5.12,6.99],[7.26,5.93],[8.62,4.3],[8.62,1.9],[8.86,-.62]];
+function archPoint(i,side,r){
+  const [x,y]=vault[i],angle=Math.min(i,4)*Math.PI/8;
+  return [side*(x+r*Math.sin(angle)),y+r*Math.cos(angle)];
+}
+function jetFan(side,batch,point,beam){
+  const x=side*1.56;
+  const rim=(d,r,a)=>point(d,x+r*Math.cos(a),6.55+r*Math.sin(a));
+  for(const d of [19,21])beam('graphite',[d,x,6.91],[d,x,7.77],.19,.32);
+  for(let i=0;i<16;i++){
+    const a=i*Math.PI/8,b=(i+1)*Math.PI/8;
+    function band(name,d,r,e,s,color){
+      batch(name).quad(rim(d,r,a),rim(d,r,b),rim(e,s,b),rim(e,s,a),undefined,color);
+    }
+    band('alloy',18.5,.47,21.5,.47);
+    band('graphite',18.48,.39,21.52,.39);
+    for(const end of [-1,1]){
+      const d=20+end*1.52;
+      band('alloy',d,.39,d,.49);
+      band('marker',d,.49,d-end*.16,.49,cyan);
+      if(!(i%2))batch('alloy').quad(rim(d,.08,a),rim(d,.08,b),rim(d-end*.12,.39,b+.5),rim(d-end*.12,.39,a+.5));
+    }
+    band('graphite',20,.4,20,0);
+  }
+  beam('graphite',[18.4,x,6.55],[21.6,x,6.55],.18,.18);
+}
+function portalRing(d,side,batch,beam,point){
+  const sign=d===0?-1:1;
+  // A thick return, bevel and projecting luminous lip, on BOTH faces.
+  const cuts=[[-1.2,.84],[-.85,1.65],[.86,1.65],[1.38,1.13],[1.38,.12],[.92,-.17],[-.8,-.17]];
+  const at=(i,[z,r])=>point(d+sign*z,...archPoint(i,side,r));
+  for(let i=1;i<vault.length;i++){
+    for(let j=1;j<cuts.length;j++){
+      const a=cuts[j-1],b=cuts[j];
+      batch('concrete').quad(at(i-1,a),at(i,a),at(i,b),at(i-1,b));
+    }
+    for(const face of [-1,1]){
+      const z=d+face*1.43;
+      beam('graphite',[z,...archPoint(i-1,side,.5)],[z,...archPoint(i,side,.5)],.24,.78);
+      beam('marker',[z+face*.14,...archPoint(i-1,side,.32)],[z+face*.14,...archPoint(i,side,.32)],.08,.18,cyan);
+      const a=at(i-1,[1.62,.69]),b=at(i,[1.62,.69]);
+      if(face===sign)for(let j=0;j<3;j++){
+        const p=a.clone().lerp(b,(j+.15)/3),q=a.clone().lerp(b,(j+.74)/3);
+        const tip=at(i-1,[1.62,.9]).lerp(at(i,[1.62,.9]),(j+.45)/3);
+        strut(batch('marker'),p,tip,.12,.13,j%2?cyan:amber);
+        strut(batch('marker'),tip,q,.12,.13,j%2?cyan:amber);
+      }
+    }
+  }
+  // Walkway splayed into the approaching parapet, with an inset hazard rail.
+  const end=d+sign*6;
+  beam('concrete',[d,side*9.1,-.2],[end,side*8.48,-.2],1.72,.75);
+  beam('concrete',[d,side*10,2.8],[end,side*9.27,.38],.74,.87);
+  beam('marker',[d,side*9.63,2.98],[end,side*8.91,.56],.12,.11,amber);
+  if(side<0)return;
+  beam('concrete',[d,-5.65,9.18],[d,5.65,9.18],2.94,1.94);
+  beam('graphite',[d,-5.28,9.24],[d,5.28,9.24],3.12,1.28);
+  for(let row=0;row<5;row++){
+    const h=8.76+row*.24;
+    beam('alloy',[d,-5.21,h],[d,5.21,h],3.31,.09);
+  }
+  for(let x=-5;x<=5;x+=2)beam('graphite',[d,x,8.57],[d,x,9.91],.15,3.38);
+  beam('marker',[d,-5.56,10.19],[d,5.56,10.19],2.94,.12,cyan);
+}
+function bayTunnel(phase,batch,point,beam,profile){
+  const gallery=phase>=galleryFirst&&phase<=galleryLast;
+  for(const side of [-1,1]){
+    for(const skin of [0,.9]){
+      const row=vault.map((_,i)=>archPoint(i,side,skin));
+      // Cut all the way through both skins; the panes look into the bay,
+      // not at the back of an opaque wall.
+      profile('concrete',row.slice(0,5));
+      profile('concrete',row.slice(gallery?5:4));
+    }
+    const line=(name,pts,color)=>profile(name,pts.map(([x,y])=>[x*side,y]),color);
+    line('concrete',[[7.54,.17],[8.82,.17],[9.76,-.62],[9.76,-2.5],[7.58,-3.65],[7.58,-45]]);
+    line('concrete',[[7.54,.17],[7.54,-.49],[4,-2.26],[0,-2.26]]);
+    line('graphite',[[7.66,.17],[7.66,.72],[8.1,1.14],[8.1,1.49],[8.61,1.9]]);
+    line('alloy',[[7.64,.36],[7.64,.53],[7.67,.61]]);
+    if(gallery){
+      if(phase===galleryFirst||phase===galleryLast){
+        const d=phase===galleryFirst?0:L;
+        beam('graphite',[d,side*9.06,1.85],[d,side*9.06,4.36],1.08,.28);
+      }
+      for(const y of [1.9,4.3]){
+        line('graphite',[[8.54,y],[9.54,y]]);
+        line('marker',[[8.53,y-.062],[8.53,y+.062]],ocean);
+      }
+      for(let d=0;d<L;d+=8){
+        const pane=(e,h)=>point(e,side*9.12,h);
+        batch('glass').quad(pane(d,1.9),pane(d,4.3),pane(d+8,4.3),pane(d+8,1.9),[0,2,0,3,1,3,1,2]);
+        for(const e of [d,d+4])beam('alloy',[e,side*8.98,1.85],[e,side*8.98,4.36],.16,.94);
+      }
+    }
+    // Seabed caissons, walkway chevrons, suspended light troughs and acoustic ribs.
+    for(let d=0;d<L;d+=8){
+      beam('concrete',[d+4,side*6,-45],[d+4,side*6,-1.8],5.3,4.65);
+      beam('alloy',[d+4,side*4.9,6.35],[d+4,side*4.9,7.16],.18);
+      beam('graphite',[d,side*4.9,6.42],[d+8,side*4.9,6.42],.53,.25);
+      beam('marker',[d+.33,side*4.9,6.25],[d+7.67,side*4.9,6.25],.32,.115,d%16?ice:cyan);
+      const glow=point(d+4,side*4.9,6.08);
+      batch('halo').quad(glow,glow,glow,glow);
+      beam('marker',[d+.23,side*8.04,1.25],[d+4.52,side*8.04,1.25],.105,.145,jade);
+      for(let j=0;j<3;j++)for(const dy of [-.25,.25]){
+        const z=d+4.77+j*.93;
+        beam('marker',[z,side*8.02,1.25+dy],[z+.63,side*8.02,1.25],.115,.105,j===1?jade:amber);
+      }
+      for(let i=1;i<=5;i++){
+        beam('graphite',[d,...archPoint(i-1,side,-.1)],[d,...archPoint(i,side,-.1)],.37,.34);
+        if(i===3||i===4)beam('marker',[d,...archPoint(i-1,side,-.3)],[d,...archPoint(i,side,-.3)],.17,.085,d%16?amber:ocean);
+      }
+    }
+    jetFan(side,batch,point,beam);
+    if(!gallery)portalRing(phase===TUNNEL.first?0:L,side,batch,beam,point);
+  }
+}
+
+// Loft shared cuts rather than placing overlapping oriented boxes on bends.
+function edge(cut,x,h){return cut.pos.clone().addScaledVector(cut.right,x).addScaledVector(cut.up,h);}
+function girder(batch,a,b,w,depth,ribbon){
+  const upper=!ribbon;
+  function face(name,x,h,y,k,color,lo=0,hi=1){
+    batch(name).quad(edge(a,x,h),edge(a,y,k),edge(b,y,k),edge(b,x,h),[lo,a.s,hi,a.s,hi,b.s,lo,b.s],color);
+  }
+  face('concrete',-w,0,w,0);
+  face('concrete',w*.78,-depth,-w*.78,-depth);
+  face('traffic',.26-w,.025,w-.26,.025,null,0,upper?1:.499);
+  for(const side of [-1,1]){
+    const x=w*side,light=ribbon||(side<0?amber:cyan);
+    face('concrete',x,0,x,-.62);
+    face('concrete',x,-.62,x*.78,-depth);
+    face('marker',x+side*.012,-.58,x+side*.012,-.42,light);
+    // A moving strip on the fascia remains visible from the road below.
+    face('traffic',x+side*.012,-.36,x+side*.012,-.025,null,upper&&side>0?3:2,upper&&side>0?4:3);
+    if(upper)face('marker',side*4.49,-depth-.02,side*4.78,-depth-.02,light);
+    // Open the inner rails where the two elevated slip roads merge.
+    const station=-side*(a.s+b.s)*.5;
+    if(upper&&station>20&&station<40)continue;
+    face('alloy',x,0,x,.68);
+    face('alloy',x,.68,x-side*.19,.68);
+    face('alloy',x-side*.19,.68,x-side*.19,0);
+  }
+}
+function helix(side,mid,base,batch){
+  // 2 turns. At the pinch point the 1.85 m half-deck leaves 10.25 m
+  // before bank. Bend the footprint with the road instead of a world-X offset.
+  const radius=14.3,center=26.4,turn=64,length=4*Math.PI*radius;
+  const ribbon=side<0?cyan:amber;
+  function cut(d,x,y,angle,s){
+    const f=sampleTrack(mid+d);
+    f.pos.sub(base).addScaledVector(f.right,side*x).addScaledVector(f.up,y);
+    f.right.multiplyScalar(Math.cos(angle)).addScaledVector(f.tangent,Math.sin(angle));
+    f.s=s;return f;
+  }
+  const join=(a,b)=>girder(batch,a,b,1.85,1.15,ribbon);
+  let prev;
+  // Tangent tail disappears under the district, never ends at street height.
+  for(let d=56;d>0;d-=2){
+    const f=cut(side*d,center-radius,-24-16*(d/56)**2,0,side*d);
+    if(prev)join(prev,f);prev=f;
+  }
+  const lower=[];
+  for(let i=0;i<=2*turn;i++){
+    const t=i/(2*turn),a=(t-1)*4*Math.PI;
+    const lift=t-Math.sin(t*2*Math.PI)*.7/(2*Math.PI);
+    const f=cut(-side*radius*Math.sin(a),center-radius*Math.cos(a),-24+34.6*lift,a,-side*t*length);
+    join(prev,f);prev=f;
+    if(i%8)continue;
+    if(i<turn){
+      const cap=edge(f,0,-1);
+      strut(batch('concrete'),cap.clone().setY(-44-base.y),cap,1.32,1.56);
+      strut(batch('concrete'),edge(f,-1.6,-1.29),edge(f,1.6,-1.29),1.65,.56);
+    }else{
+      for(const x of [-1.76,1.76]){
+        strut(batch('concrete'),edge(lower[i-turn],x,.24),edge(f,x,-.69),.36,.55);
+      }
+    }
+    lower[i]=f;
+  }
+  // At 20 m the inner edge is exactly on the main girder. From there
+  // taper only the outside edge, matching the upper road's 2.5 m cuts.
+  for(let d=2.5;d<=40;d+=2.5){
+    const t=d/40,k=t*t*(3-2*t),outer=13.95-4.7*k-1.8*k*k;
+    const w=d<=20?1.85:d===40?0:(outer-7.45)*.5;
+    const f=cut(-side*d,outer-w,10.6,0,-side*(length+d));
+    if(d<=20)join(prev,f);
+    else{
+      const a=prev.half??1.85,b=Math.max(0,w);
+      function band(name,l,h,r,y){
+        const mesh=batch(name),p=edge(prev,side*a*l,h),q=edge(prev,side*a*r,y);
+        const v=edge(f,side*b*r,y),u=edge(f,side*b*l,h);
+        if(!b&&h===y){
+          const i=mesh.p.length/3,n=q.clone().sub(p).cross(v.clone().sub(p)).normalize();
+          mesh.vertex(p,n);mesh.vertex(q,n);mesh.vertex(v,n);mesh.index.push(i,i+1,i+2);
+        }else mesh.quad(p,q,v,u);
+      }
+      band('concrete',-1,0,1,0);band('concrete',1,0,1,-.62);
+      band('concrete',1,-.62,.78,-1.15);band('concrete',.78,-1.15,-.78,-1.15);
+      band('concrete',-.78,-1.15,-1,-.62);
+      batch('marker').quad(edge(prev,side*(a+.012),-.58),edge(prev,side*(a+.012),-.42),
+        edge(f,side*(b+.012),-.42),edge(f,side*(b+.012),-.58),undefined,ribbon);
+      band('alloy',1,0,1,.68);
+      const lip=(p,r,y)=>edge(p,side*(r-.19),y);
+      batch('alloy').quad(edge(prev,side*a,.68),lip(prev,a,.68),lip(f,b,.68),edge(f,side*b,.68));
+      batch('alloy').quad(lip(prev,a,.68),lip(prev,a,0),lip(f,b,0),lip(f,b,.68));
+    }
+    f.half=w;prev=f;
+  }
+}
+function interchange(phase,start,base,batch,point,beam){
+  const mid=start+(upperChunk-phase)*L;
+  for(const d of [10,30]){
+    beam('concrete',[d,-9,8.45],[d,9,8.45],1.8,.82);
+    beam('concrete',[d,-9,-2.57],[d,9,-2.57],2.2,1.46);
+    for(const side of [-1,1]){
+      const x=8.45*side,light=side<0?cyan:amber;
+      beam('concrete',[d,x,-44],[d,x,8.53],1.12,1.76);
+      beam('graphite',[d,x,5.72],[d,side*5.73,8.32],1.38,.65);
+      beam('marker',[d-1,side*8.18,1.14],[d-1,side*8.18,6.55],.16,.12,light);
+      beam('alloy',[d,side*7.99,3.79],[d,side*6.45,4.15],.78,.22);
+      beam('marker',[d,side*7.66,3.72],[d,side*6.45,4],.54,.11,light);
+      const glow=point(d,side*6.92,3.78);
+      batch('halo').quad(glow,glow,glow,glow);
+    }
+  }
+  if(phase===upperChunk-1||phase===upperChunk)helix(start<mid?-1:1,mid,base,batch);
+}
+
 function build(id,materials,origin){
-  const start=id*L, root=new T.Group(),fx=new T.Group(),base=sampleTrack(start).pos;
+  const start=id*L, root=new T.Group(),fx=new T.Group(),base=sampleTrack(start).pos.floor();
+  const phase=mod(id,ROUTE_CHUNKS),theme=getSectionTheme(start+L/2);
   root.name=`Viaduct ${id}`;fx.name=`Viaduct FX ${id}`;
   root.position.copy(base).sub(origin);fx.position.copy(root.position);
   const frames=new Map();
@@ -64,11 +302,11 @@ function build(id,materials,origin){
     if(!batches.has(name))batches.set(name,new Batch());return batches.get(name);
   }
   const beam=(name,a,b,w,h=w,color=null,round=false)=>strut(batch(name),point(...a),point(...b),w,h,color,round);
-  function strip(name,x0,y0,x1,y1){
+  function strip(name,x0,y0,x1,y1,color){
     const b=batch(name);
     for(let j=0;j<STEPS;j++){
       const d=j*L/STEPS,e=(j+1)*L/STEPS;
-      b.quad(point(d,x0,y0),point(d,x1,y1),point(e,x1,y1),point(e,x0,y0),[0,d,1,d,1,e,0,e]);
+      b.quad(point(d,x0,y0),point(d,x1,y1),point(e,x1,y1),point(e,x0,y0),[0,d,1,d,1,e,0,e],color);
     }
   }
   const deck=batch('deck');
@@ -80,8 +318,8 @@ function build(id,materials,origin){
       if(j<STEPS&&i<4){const k=j*5+i;deck.index.push(k,k+1,k+6,k,k+6,k+5);}
     }
   }
-  function profile(name,points){
-    for(let i=1;i<points.length;i++)strip(name,...points[i-1],...points[i]);
+  function profile(name,points,color){
+    for(let i=1;i<points.length;i++)strip(name,...points[i-1],...points[i],color);
   }
   profile('concrete',[[7.55,.02],[7.55,-.50],[6.88,-.80],[4.90,-.98],[4.14,-2.06],
     [3.74,-2.22],[-3.74,-2.22],[-4.14,-2.06],[-4.9,-.98],[-6.88,-.80],[-7.55,-.50],[-7.55,.02]]);
@@ -115,8 +353,15 @@ function build(id,materials,origin){
       batch('halo').quad(pos,pos,pos,pos);
     }
   }
-  const theme=getSectionTheme(start+20);
-  bentLamp(28,mod(id,2)?1:-1,theme==='cableBridge');
+  if(theme==='bayTunnel')bayTunnel(phase,batch,point,beam,profile);
+  else if(theme==='spiralRamp')interchange(phase,start,base,batch,point,beam);
+  else{
+    bentLamp(28,phase%2?1:-1,theme==='cableBridge');
+    // Move the pair of piers off the skew crossing's 10.6 m slab.
+    const pier=phase===lowerChunk?32:16;
+    beam('concrete',[pier,-4.75,-2.19],[pier,4.75,-2.19],1.75,1.55);
+    for(const side of [-1,1])beam('concrete',[pier,side*3.13,-46],[pier,side*3.13,-2.65],1.72,2.05);
+  }
   if(theme==='barrier')for(const side of [-1,1]){
     const curve=t=>[side*(7.72-.86*t*t),.85+3.42*t];
     const endCap=getSectionTheme(start+L)!=='barrier';
@@ -131,11 +376,9 @@ function build(id,materials,origin){
       }
     }
   }
-  // Pier cap and paired shafts remain visible from below the parapets.
-  beam('concrete',[16,-4.75,-2.19],[16,4.75,-2.19],1.75,1.55);
-  for(const side of [-1,1])beam('concrete',[16,side*3.13,-46],[16,side*3.13,-2.65],1.72,2.05);
-
-  if(mod(id,4)===2){
+  const signIndex=phase===BRIDGE.first+1?0:phase===TUNNEL.first-1?6:phase===RAMP.first-1?7:
+    phase===lowerChunk?mod(Math.floor(start/ROUTE_PERIOD),6):-1;
+  if(signIndex>=0){
     const d=32;
     for(const side of [-1,1]){
       beam('alloy',[d,side*7.84,-.35],[d,side*7.84,7.25],.37,.42);
@@ -146,15 +389,15 @@ function build(id,materials,origin){
       const x=-8+i*16/12;
       beam('alloy',[d,x,i%2?7.42:6.6],[d,x+16/12,i%2?6.6:7.42],.13);
     }
-    const sign='sign'+mod(Math.floor(id/4),materials.signCount);
+    const sign='sign'+signIndex;
     beam('alloy',[d,-5.64,7.15],[d,5.64,7.15],.38,2.84);
     batch(sign).quad(point(d-.38,-5.52,5.77),point(d-.38,5.52,5.77),
       point(d-.38,5.52,8.53),point(d-.38,-5.52,8.53));
     for(const side of [-1,1])beam('marker',[d,side*5.90,7.05],[d,side*5.90,7.43],.22,.22,amber);
   }
-  const tower=mod(id,12)===1||mod(id,12)===4;
+  const tower=phase===BRIDGE.first||phase===BRIDGE.last;
   if(tower){
-    const d=20;
+    const d=L/2;
     for(const side of [-1,1]){
       const x=side*8.8;
       beam('concrete',[d,x,-40],[d,x,5.2],2.45,2.72);
@@ -162,7 +405,9 @@ function build(id,materials,origin){
       beam('marker',[d-1.24,x,5.1],[d-1.24,side*2.28,29.65],.13,.13,jade);
       beam('marker',[d,side*2.28,30.08],[d,side*2.28,30.43],.32,.32,red);
       for(const direction of [-1,1])for(let j=0;j<9;j++){
-        const h=21.5+j*.80, anchor=d+direction*(11+j*5.45);
+        // Keep the outer fan inside the abutment, even on the open approaches.
+        const outward=direction===(phase===BRIDGE.first?-1:1);
+        const h=21.5+j*.80, anchor=d+direction*(outward?4+j*1.75:11+j*5.45);
         const xTop=side*(8.8-(h-5)*6.52/24.85);
         beam('cable',[d+direction*.83,xTop,h],[anchor,side*7.61,.35],.115,.115,null,true);
       }
@@ -171,9 +416,38 @@ function build(id,materials,origin){
     beam('marker',[d-.78,-5.34,17.39],[d-.78,5.34,17.39],.10,.10,amber);
     beam('concrete',[d,-3.14,29.80],[d,3.14,29.80],2.38,.92);
   }
-  if(mod(id,4)===2){
-    const f=frame(17), c=point(17,0,-16),across=f.right.clone().addScaledVector(f.tangent,.34).normalize();
-    across.y=0;across.normalize();
+  assemble(batches,root,fx,materials,start);
+  const landmark=tower||phase===TUNNEL.first||phase===TUNNEL.last||phase===upperChunk-1||phase===upperChunk;
+  return {id,root,fx,landmark,deck:root.children[0].geometry.attributes.position};
+}
+// Skyline arms can still cross the frustum when their 40 m anchor has gone.
+// Keep the long loft in a separate local frame, sharing cuts with both ramps.
+function buildSpan(id,materials,origin){
+  const start=id*L,phase=mod(id,ROUTE_CHUNKS),mid=start;
+  const root=new T.Group(),fx=new T.Group(),base=sampleTrack(start).pos.floor();
+  root.name='Flyover '+id;root.position.copy(base).sub(origin);fx.position.copy(root.position);
+  const batches=new Map();
+  function batch(key){
+    if(!batches.has(key))batches.set(key,new Batch());
+    return batches.get(key);
+  }
+  if(phase===upperChunk){
+    const first=-UPPER_END,last=UPPER_END;
+    let prev;
+    for(let t=first;t<=last;t+=t< -140||t>=140?10:2.5){
+      const f=sampleUpperDeck(mid,t);
+      f.pos.sub(base);f.s=t;
+      if(prev)girder(batch,prev,f,7.45,1.8);
+      prev=f;
+      if(Math.abs(t)>=100&&Math.abs(t)%40===20&&f.pos.y+base.y>-30){
+        const cap=edge(f,0,-1.7);
+        strut(batch('concrete'),cap.clone().setY(-44-base.y),cap,2.5,2.5);
+        strut(batch('concrete'),edge(f,-5.1,-1.96),edge(f,5.1,-1.96),2.75,1.17);
+      }
+    }
+  }
+  if(phase===lowerChunk){
+    const {pos,across}=sampleLowerCrossing(start-phase*L),c=pos.sub(base);
     const normal=V(0,1,0),width=normal.clone().cross(across).normalize();
     // Share every cut between slab, rails and traffic. Both ends finish below GROUND,
     // even at the highest track crest. Keep a single flat span across the centre.
@@ -197,6 +471,11 @@ function build(id,materials,origin){
       if(base.y+cap.y>-32)strut(batch('concrete'),lower(d,0,-35),cap,2.,2.6);
     }
   }
+
+  assemble(batches,root,fx,materials,start);
+  return {id,root,fx};
+}
+function assemble(batches,root,fx,materials,start){
   for(const [key,b] of batches){
     const geo=b.geometry();
     if(key==='deck'){
@@ -206,9 +485,8 @@ function build(id,materials,origin){
     }
     const mesh=new T.Mesh(geo,materials[key]);
     if(key==='halo'||key==='glass'){fx.add(mesh);mesh.renderOrder=key==='halo'?4:1;}
-    else{root.add(mesh);if(['alloy','concrete','cable'].includes(key)||key.startsWith('sign'))mesh.layers.enable(1);}
+    else{root.add(mesh);if(['alloy','concrete','cable','graphite'].includes(key)||key.startsWith('sign'))mesh.layers.enable(1);}
   }
-  return {id,root,fx,tower,deck:root.children[0].geometry.attributes.position};
 }
 function release(chunk){
   for(const group of [chunk.root,chunk.fx]){
@@ -219,22 +497,32 @@ export function createViaductSystem(scene,fxScene,u,textures){
   const structural=(color,finish)=>createCelMRTMaterial(u,{color,id:0,protect:false,finish,side:T.DoubleSide});
   const materials={deck:createViaductDeckMRTMaterial(u,textures),concrete:structural('#899594',0),
     alloy:structural('#91a4a6',2),cable:structural('#bfd0cb',2),glass:createBarrierGlass(u),
-    marker:createMarkerMaterial(u),traffic:createLowerTrafficMaterial(u),halo:createLampHalo(u),signCount:textures.signs.length};
+    graphite:structural('#253544',2),marker:createMarkerMaterial(u),traffic:createLowerTrafficMaterial(u),halo:createLampHalo(u)};
   textures.signs.forEach((map,i)=>{materials['sign'+i]=createSignMRTMaterial(u,map);});
-  const ring=new Array(SLOTS),origin=u.uOriginOffset.value;
+  const ring=new Array(SLOTS),spans=new Map(),origin=u.uOriginOffset.value;
   let first=Infinity,seamMaxError=0,recenterCount=0,landmarkCount=0;
   const a=V(),b=V(),delta=V();
   function update(s){
     const lo=Math.floor(s/L)-2;
     if(first===lo)return;
     first=lo;landmarkCount=0;seamMaxError=0;
+    // Include skew, arm projection, the 640 m far plane and a trailing margin.
+    const firstSpan=lo+2-12,lastSpan=firstSpan+ROUTE_CHUNKS-1;
+    for(const [id,span] of spans){
+      if(id<firstSpan||id>lastSpan){release(span);spans.delete(id);}
+    }
+    for(let id=firstSpan;id<=lastSpan;id++){
+      const phase=mod(id,ROUTE_CHUNKS);
+      if((phase!==upperChunk&&phase!==lowerChunk)||spans.has(id))continue;
+      const span=buildSpan(id,materials,origin);spans.set(id,span);scene.add(span.root);
+    }
     for(let id=lo;id<lo+SLOTS;id++){
       const slot=mod(id,SLOTS);
       if(ring[slot]?.id!==id){
         if(ring[slot])release(ring[slot]);
         const c=ring[slot]=build(id,materials,origin);scene.add(c.root);fxScene.add(c.fx);
       }
-      const c=ring[slot];landmarkCount+=+c.tower;
+      const c=ring[slot];landmarkCount+=+c.landmark;
       if(id===lo)continue;
       const prev=ring[mod(id-1,SLOTS)];
       for(let j=0;j<WIDTHS.length;j++){
@@ -246,8 +534,14 @@ export function createViaductSystem(scene,fxScene,u,textures){
   }
   function recenter(dx,dy,dz){
     delta.set(dx,dy,dz);origin.add(delta);recenterCount++;
+    for(const c of spans.values())c.root.position.sub(delta);
     for(const c of ring)if(c){c.root.position.sub(delta);c.fx.position.copy(c.root.position);}
   }
   return {update,recenter,getMetrics:()=>({activeChunks:ring.filter(Boolean).length,seamMaxError,recenterCount,landmarkCount}),
-    dispose(){for(const c of ring)if(c)release(c);ring.fill(null);Object.values(materials).forEach(m=>m.dispose?.());}};
+    dispose(){
+      for(const c of spans.values())release(c);
+      spans.clear();
+      for(const c of ring)if(c)release(c);
+      ring.fill(null);Object.values(materials).forEach(m=>m.dispose());
+    }};
 }

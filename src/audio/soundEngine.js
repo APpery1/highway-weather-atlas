@@ -183,6 +183,7 @@ export function createSoundEngine() {
   let simClock = 0;
   let jointInit = false;
   let lastDistanceS = 0;
+  let lastShelter = 0;
   let lastJointIndex = 0;
   let nearMissSide = 1;
   let radioDuckUntil = 0;
@@ -432,7 +433,7 @@ export function createSoundEngine() {
 
     // 2. 6-weather ambient noise beds (all zero-alloc continuous loops)
     windFilter = ctx.createBiquadFilter();
-    windFilter.type = 'bandpass';
+    windFilter.type = 'lowpass';
     windFilter.frequency.value = 360;
     windFilter.Q.value = 0.72;
     windGain = ctx.createGain();
@@ -442,7 +443,7 @@ export function createSoundEngine() {
     makeLoop(pinkBuf, windFilter);
 
     rainFilter = ctx.createBiquadFilter();
-    rainFilter.type = 'bandpass';
+    rainFilter.type = 'lowpass';
     rainFilter.frequency.value = 1950;
     rainFilter.Q.value = 0.65;
     rainGain = ctx.createGain();
@@ -748,6 +749,7 @@ export function createSoundEngine() {
     const braking = s && s.braking ? 1 : 0;
     const crashing = !!(s && s.crashing);
     const sectionTheme = s && s.sectionTheme ? s.sectionTheme : 'open';
+    lastShelter = Number.isFinite(s?.shelter) ? clamp(s.shelter, 0, 1) : 0;
     const w = (s && s.weather) || EMPTY_WEATHER;
     const distanceS = s && Number.isFinite(s.distanceS) ? s.distanceS : lastDistanceS;
 
@@ -835,12 +837,14 @@ export function createSoundEngine() {
       0.06
     );
 
-    // 2. Spatial reverb wet mix for curved acoustic barriers
+    // 2. Smooth the change of acoustic space independently of frame rate.
     const targetWet =
+      sectionTheme === 'bayTunnel' ? 0.68 : sectionTheme === 'spiralRamp' ? 0.30 :
       sectionTheme === 'barrier' ? 0.42 : sectionTheme === 'cableBridge' ? 0.12 : 0.06;
     reverbWet.gain.setTargetAtTime(targetWet, now, 0.24);
 
     // 3. Weather ambience modulation (zero alloc)
+    const exposure = 1 - 0.75 * lastShelter;
     const windVal = clamp(w.wind || 0, 0, 1);
     const rainVal = clamp(w.rain || 0, 0, 1);
     const wetVal = clamp(w.wet || 0, 0, 1);
@@ -850,24 +854,24 @@ export function createSoundEngine() {
 
     const windIntensity = clamp(speedNorm * 0.78 + windVal * 0.52, 0, 1.25);
     windFilter.frequency.setTargetAtTime(
-      230 + speedNorm * 780 + windVal * 320 + gust * 110,
+      (230 + speedNorm * 780 + windVal * 320 + gust * 110) * exposure,
       now,
       0.12
     );
-    windGain.gain.setTargetAtTime(0.018 + windIntensity * 0.135, now, 0.12);
+    windGain.gain.setTargetAtTime((0.018 + windIntensity * 0.135) * exposure, now, 0.12);
 
-    rainFilter.frequency.setTargetAtTime(1650 + rainVal * 650 + windVal * 380, now, 0.14);
-    rainGain.gain.setTargetAtTime(rainVal * (0.095 + windVal * 0.04), now, 0.14);
+    rainFilter.frequency.setTargetAtTime((1650 + rainVal * 650 + windVal * 380) * exposure, now, 0.14);
+    rainGain.gain.setTargetAtTime(rainVal * (0.095 + windVal * 0.04) * exposure, now, 0.14);
 
     const sprayAmount = crashing ? 0 : wetVal * clamp(speedKmh / 150, 0, 1.15);
     sprayFilter.frequency.setTargetAtTime(860 + speedNorm * 1240, now, 0.1);
-    sprayGain.gain.setTargetAtTime(sprayAmount * 0.115, now, 0.1);
+    sprayGain.gain.setTargetAtTime(sprayAmount * 0.115 * exposure, now, 0.1);
 
     typhoonFilter.frequency.setTargetAtTime(340 + gust * 310 + speedNorm * 140, now, 0.18);
-    typhoonGain.gain.setTargetAtTime(typhoonVal * (0.055 + gust * 0.055), now, 0.16);
+    typhoonGain.gain.setTargetAtTime(typhoonVal * (0.055 + gust * 0.055) * exposure, now, 0.16);
 
     snowFilter.frequency.setTargetAtTime(220 + windVal * 180 + gust * 70, now, 0.18);
-    snowGain.gain.setTargetAtTime(snowVal * (0.085 + gust * 0.035), now, 0.16);
+    snowGain.gain.setTargetAtTime(snowVal * (0.085 + gust * 0.035) * exposure, now, 0.16);
 
     // 4. Radio ducking recovery & lookahead step sequencer
     if (now >= radioDuckUntil) {
@@ -892,7 +896,12 @@ export function createSoundEngine() {
     const z = clamp(Math.trunc(zone), 0, 2);
     const panVal = (z - 1) * 0.65;
     const pan = makePanner(ctx, panVal);
-    pan.connect(masterGain);
+    const exposure = 1 - .75 * lastShelter;
+    const roof = ctx.createBiquadFilter(), level = ctx.createGain();
+    roof.type = 'lowpass';
+    roof.frequency.value = 16000 * exposure * exposure;
+    level.gain.value = exposure;
+    pan.connect(roof); roof.connect(level); level.connect(masterGain);
 
     // Phase 1: Sharp electric crack (primary + secondary fork)
     const crack = ctx.createBufferSource();

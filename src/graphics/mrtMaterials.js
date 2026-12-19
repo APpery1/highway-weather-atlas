@@ -108,7 +108,7 @@ vec3 harbourLight(vec3 sky,vec3 ray,vec2 uv){
 const surface = precision + mrtOutputs + cityAir + `
 in vec3 vWorld,vNormal,vLocal;
 uniform vec3 cameraPosition,uOriginOffset;
-uniform float uMoon,uFlash,uSnow;
+uniform float uMoon,uFlash,uSnow,uShelter;
 uniform sampler2D tShadow;
 uniform mat4 uShadowMatrix;
 vec3 anchored(){return mod(vWorld+mod(uOriginOffset,4096.),4096.);}
@@ -118,10 +118,11 @@ vec3 atmosphere(vec3 c,float extra){
   vec3 ray=delta/max(d,.001);
   return mix(airLight(c,ray,d,extra),mistColor(ray),skylineFade(d));
 }
-vec3 keyLight(){
+vec3 keyLight(float flashScale){
   return mix(mix(vec3(.85,.95,1.07),vec3(1.18,1.04,.83),uDay),
-    vec3(1.53,.75,.37),uSunset)+uFlash*vec3(.78,.85,1.1);
+    vec3(1.53,.75,.37),uSunset)+uFlash*flashScale*vec3(.78,.85,1.1);
 }
+vec3 keyLight(){return keyLight(1.);}
 float shade(){
   if(uDay<.001) return 1.;
   vec4 h=uShadowMatrix*vec4(vWorld,1.);
@@ -160,7 +161,8 @@ uniform float uPart,uProtect,uSpeedProtect,uGlow,uLamp,uLamps,uFinish,uLocalFini
 void main(){
   vec3 n=normalize(vNormal)*(gl_FrontFacing?1.:-1.);
   vec3 eye=normalize(cameraPosition-vWorld);
-  float light=dot(n,uLight)*shade();
+  float direct=1.-.65*uShelter;
+  float light=dot(n,uLight)*shade()*direct;
   vec3 base=uBase;
   // Finish 1: graphite carbon twill. Finish 2: brushed alloy/titanium.
   vec3 coord=mix(anchored(),vLocal,uLocalFinish);
@@ -175,15 +177,17 @@ void main(){
   }
   vec3 cool=mix(base*vec3(.42,.60,.79),vec3(.037,.080,.12),.33);
   vec3 c=mix(cool,base*.85,smoothstep(-.065,-.035,light));
-  c=mix(c,base*1.45,smoothstep(.47,.50,light))*keyLight();
+  c=mix(c,base*1.45,smoothstep(.47,.50,light));
+  c=mix(base*.58,c,direct)*keyLight(direct);
   if(uSpec>.001){
     vec3 halfDir=normalize(eye+uLight);
     float glint=smoothstep(.85,.91,dot(n,halfDir))*smoothstep(-.02,.08,light);
     float broad=pow(max(dot(n,halfDir),1e-6),24.)*.28*smoothstep(-.1,.2,light);
-    c+=uSpecColor*(glint*.55+broad)*uSpec*keyLight();
+    c+=uSpecColor*(glint*.55+broad)*uSpec*keyLight(direct)*direct;
   }
   float edge=1.-clamp(dot(eye,n),0.,1.);
   c+=uRimColor*edge*edge*edge*uRimStrength;
+  c+=vec3(.12,.22,.28)*uShelter*(.26+edge*edge*.74);
   vec3 emission=uEmission;
   if(uNeon>.5 && uOverdrive>0.){
     float flow=.5+.5*sin(vLocal.y*14.+vLocal.z*9.-uTime*17.);
@@ -290,30 +294,46 @@ export function createPainterlyBuildingMRTMaterial(u){
 in vec2 vUv;flat in vec4 vMeta;
 uniform float uLamps;
 void main(){
-  // Each panel carries its own metre grid, even on the curved observation decks.
-  float tint=vMeta.x,style=vMeta.y,seed=vMeta.z;
+  // Palette and pattern are fixed for each building, never derived from screen position.
+  float zone=floor(vMeta.x),tint=fract(vMeta.x),style=vMeta.y,seed=vMeta.z;
   bool home=style==1.;
   vec3 n=normalize(vNormal),eye=normalize(cameraPosition-vWorld);
   float sun=max(0.,dot(n,uLight)),glance=1.-clamp(dot(n,eye),0.,1.);
   float high=smoothstep(-25.,72.,vWorld.y);
-  vec3 stone=mix(vec3(.065,.131,.18),vec3(.27,.275,.25),tint);
+  vec3 aqua=vec3(.055,.85,1.24),peach=vec3(1.26,.46,.19),iris=vec3(.32,.24,.94);
+  vec3 base=zone<1.?aqua:zone<2.?peach:zone<3.?iris:vec3(.09,.61,.81);
+  vec3 tip=zone<1.?vec3(.42,.31,1.08):zone<2.?vec3(1.13,.83,.41):zone<3.?aqua:peach;
+  vec3 districtLight=mix(base,tip,smoothstep(-8.,92.,vWorld.y+25.*tint));
+  vec3 stone=mix(vec3(.082,.16,.22),vec3(.29,.265,.26),tint);
   vec3 wash=mix(uMid,uRim,.35+.28*glance);
-  vec3 face=stone*(.16+.69*uDay+.46*sun+.24*uFlash)+wash*(.14+.21*high);
-  vec3 cool=stone*vec3(.42,.65,.86)+uMid*(.09+.14*high);
-  vec3 warm=stone*vec3(1.62,1.31,1.08)+vec3(.24,.17,.082)+.11*uRim;
-  face=mix(face,mix(cool,warm,smoothstep(.02,.78,sun)),uDay);
-  vec3 glazing=mix(face*.55,wash,.18+.24*glance+.17*high);
+  vec3 cool=stone*vec3(.45,.67,.94)+uMid*(.09+.14*high);
+  vec3 warm=stone*vec3(1.35,1.18,1.07)+vec3(.22,.17,.11)+.13*uRim;
+  vec3 dusk=mix(vec3(.011,.021,.073),vec3(.056,.031,.123),tint);
+  vec3 face=mix(dusk*(.61+.61*high)+wash*.12,mix(cool,warm,smoothstep(.02,.78,sun)),uDay);
+  vec3 glazing=mix(face*.53,wash,.16+.24*glance+.17*high)+.04*districtLight*uLamps;
   vec3 reflection=reflect(-eye,n);
   vec3 blue=mix(uMid,uTop,smoothstep(.04,.61,reflection.y));
-  float glint=pow(max(0.,dot(reflection,uLight)),26.);
+  float glint=pow(max(1e-6,dot(reflection,uLight)),26.);
   glazing=mix(glazing,blue*vec3(.68,.91,1.28),uDay*(.12+.34*glance+.16*high));
   glazing+=vec3(1.18,.95,.62)*glint*uDay;
   glazing+=vec3(.91,.32,.10)*uSunset*(.08+.41*sun)*(.4+high);
-  vec2 grid=vUv/(home?vec2(2.8,3.1):vec2(1.63,3.55));
-  vec2 cell=floor(grid),q=abs(fract(grid)-.5),fw=max(fwidth(grid),vec2(.002));
-  vec2 detail=1.-smoothstep(vec2(.11),vec2(.68),fw);
-  vec2 extent=home?vec2(.31,.285):vec2(.466,.37);
+
+  // Metre-space grids, including the tapered observation decks. As a cell becomes
+  // subpixel both its occupancy and its silhouette converge to the district mean.
+  float motif=mod(floor(seed),4.);
+  vec2 pitch=home?vec2(2.55+.53*tint,3.1):vec2(1.38+.95*tint,3.05+.87*fract(seed));
+  vec2 grid=vUv/pitch,cell=floor(grid),q=abs(fract(grid)-.5);
+  vec2 fw=max(fwidth(grid),vec2(.002)),detail=1.-smoothstep(vec2(.11),vec2(.72),fw);
+  float resolved=detail.x*detail.y;
+  vec2 extent=home?vec2(.31,.285):motif==2.?vec2(.367,.44):vec2(.462,.34+.065*tint);
   vec2 pane=mix(2.*extent,1.-smoothstep(extent-fw*.5,extent+fw*.5,q),detail);
+  float phase=seed+(motif<1.?grid.y:motif<2.?grid.y+.68*grid.x:motif<3.?grid.x:grid.y-.41*grid.x);
+  float footprint=max(.002,fwidth(phase));
+  float stripe=abs(fract(phase*.125)-.5)*8.;
+  float ribbon=(1.-smoothstep(.48-footprint,.48+footprint,stripe))*(1.-smoothstep(.4,2.,footprint));
+  float seam=abs(fract(phase*.125+.25)-.5)*8.;
+  float thread=(1.-smoothstep(.065-footprint,.065+footprint,seam))*(1.-smoothstep(.07,.46,footprint));
+  vec3 accent=mix(districtLight,vec3(1.,.095,.47),step(.82,tint)*.68);
   vec3 c=face;
   if(style<2.){
     float floorLight=tileHash(vec2(seed,cell.y));
@@ -323,20 +343,20 @@ void main(){
     float occupied=smoothstep(.97-uRooms*.4,1.-uRooms*.4,home?room:mix(suite,room,.27));
     if(!home)occupied=max(occupied,step(.91,floorLight)*.94);
     occupied*=1.-service;
-    vec3 bulb=home?mix(vec3(1.2,.52,.17),vec3(1.,.84,.50),suite):
-      mix(vec3(.24,.69,.84),vec3(.87,.93,1.),floorLight);
-    // Fade the random apartment pattern as well as the mullions, not just the pane edges.
-    vec3 lights=mix((home?vec3(.38,.23,.11):vec3(.14,.21,.25))*uRooms,
-      bulb*occupied*(.46+.68*room),detail.x*detail.y);
-    vec3 glass=glazing*(.86+.24*room*detail.x*detail.y);
-    float ledge=home?smoothstep(.29,.43,q.y)*detail.y:service*detail.y;
-    c=mix(face*(.72-.38*ledge),glass*(1.-.62*ledge),pane.x*pane.y);
-    c=c*keyLight()+lights*(.11+1.05*uRooms)*pane.x*pane.y;
+    vec3 bulb=home?mix(peach,vec3(1.,.83,.52),suite):mix(districtLight,vec3(.87,.93,1.),.45*floorLight);
+    vec3 lights=mix((home?vec3(.35,.18,.073):districtLight*.24)*uRooms,
+      bulb*occupied*(.41+.68*room),resolved);
+    float shadow=home?smoothstep(.29,.43,q.y)*detail.y:service*detail.y;
+    vec3 glass=glazing*(.86+.24*room*resolved);
+    c=mix(face*(.72-.38*shadow),glass*(1.-.62*shadow),pane.x*pane.y)*keyLight();
+    c+=lights*(.08+1.08*uRooms)*pane.x*pane.y;
+    if(!home)c+=accent*(.055+.85*uLamps)*(.45*ribbon*pane.x*pane.y+.34*thread);
   }else if(style==3.||style==4.){
-    vec3 light=style==3.?vec3(1.,.60,.24):vec3(.24,.81,.91);
-    c=glazing*.58+light*(.22+1.23*uLamps)*(.38+.62*pane.x);
+    vec3 light=style==3.?peach:aqua;
+    c=glazing*.54+light*(.19+1.12*uLamps)*(.58+.42*pane.x);
   }else if(style==5.){
-    c=glazing*keyLight()*1.32+vec3(.09,.29,.32)*(.18+uLamps)*pane.x;
+    c=glazing*keyLight()*1.29+districtLight*(.075+.23*uLamps)*pane.x;
+    c+=accent*(.08+uLamps)*(.54*thread+.24*ribbon);
   }else{
     c=(style==6.?vec3(.035,.11,.082)*(.37+uDay):face*.74)*keyLight();
   }
@@ -361,7 +381,8 @@ in vec2 vUv;uniform sampler2D tPanel;uniform float uLamps;
 void main(){
   vec3 ink=texture(tPanel,vUv).rgb;
   float bright=max(ink.r,max(ink.g,ink.b));
-  float lamp=.84+uDay*(.09+.16*max(dot(uLight,vNormal),0.))+uLamps*(.56+.51*bright);
+  // Preserve dark keylines and keep the white paper below the signal lights.
+  float lamp=.82+uDay*(.21+.16*max(dot(uLight,vNormal),0.))+uLamps*(.41+.37*bright);
   vec3 c=ink*lamp+uFlash*vec3(.04,.06,.08);
   pc_fragColor=vec4(atmosphere(c,0.),1.);gAux=vec4(0.,0.,1.,0.);
 }`,{...u,tPanel:uniform(map)});
@@ -419,17 +440,24 @@ vec3 river(vec2 p,vec3 bay,vec2 footprint){
   vec3 sky=mix(mix(uRim,uMid,smoothstep(0.,.26,y)),uTop,smoothstep(.22,.9,y));
   float grazing=1.-clamp(dot(eye,n),0.,1.);
   vec3 c=mix(vec3(.009,.048,.072)*(.65+uDay),sky,.23+.54*grazing*grazing);
-  float sun=pow(max(dot(ray,uLight),0.),160.);
-  float gold=pow(max(dot(ray,normalize(vec3(-.23,.12,-1.))),0.),64.);
-  float moon=pow(max(dot(ray,normalize(vec3(.21,.30,-1.))),0.),136.);
+  float sun=pow(max(dot(ray,uLight),1e-6),160.);
+  float gold=pow(max(dot(ray,normalize(vec3(-.23,.12,-1.))),1e-6),64.);
+  float moon=pow(max(dot(ray,normalize(vec3(.21,.30,-1.))),1e-6),136.);
   c+=vec3(1.,.65,.28)*(1.1*uDay*sun+uSunset*(.14+2.1*gold));
   c+=vec3(.52,.80,1.)*(1.45*uMoon*moon+uFlash*(.26+1.9*exp(-5.*length(ray-uFlashDir))));
-  // Broken vertical light paths, projected out towards the two banks.
-  float column=(bay.z+ray.x*max(0.,bay.x)*.84+ripple*33.+swell*19.)*.145;
+  // Wind breaks each coloured reflection into a broad path and a narrow core.
+  // Project from the fixed river chord, independent of the floating origin.
+  float column=(bay.z+ray.x*max(0.,bay.x)*.84+ripple*27.+swell*17.)*.151;
+  float fw=max(.002,fwidth(column));
   float seed=tileHash(vec2(floor(column),bay.y));
-  vec3 lamp=mix(vec3(1.,.48,.15),vec3(.13,.74,.83),smoothstep(.33,.62,seed));
-  float streak=exp(-abs(fract(column)-.5)*7.)*(.18+.78*seed);
-  c+=lamp*streak*(.24+aa*(.44+7.*ripple))*uLamps*exp(-.021*max(0.,bay.x));
+  vec3 lamp=mix(vec3(1.32,.45,.17),vec3(.07,.92,1.32),smoothstep(.35,.57,seed));
+  lamp=mix(lamp,vec3(.93,.13,.62),smoothstep(.82,.96,seed));
+  float x=abs(fract(column)-.5);
+  float core=(1.-smoothstep(.052-fw,.052+fw,x))*(1.-smoothstep(.04,.23,fw));
+  float halo=(1.-smoothstep(.04,.46+fw,x))*(1.-smoothstep(.21,.73,fw));
+  float broken=.48+aa*(.19+7.2*ripple+4.6*chop);
+  float reflection=(.45*halo+1.13*core)*broken*(.49+.63*seed);
+  c+=uLamps*(lamp*reflection+vec3(.012,.017,.064))*exp(-.023*max(0.,bay.x));
   return c;
 }
 void main(){
@@ -461,13 +489,14 @@ void main(){
   float wheel=1.-smoothstep(.10,.43,abs(abs(mod(p.x,3.6)-1.8)-.77));
   vec4 asphalt=texture(tNormal,p/2.);
   float puddle=clamp(texture(tPuddle,p/vec2(16.,32.)).r+.12*wheel,0.,1.);
-  float wet=clamp(uWet*mix(.42,1.,puddle),0.,1.);
+  float sheltered=clamp(uShelter,0.,1.);
+  float wet=clamp(uWet*mix(.42,1.,puddle)*(1.-.62*sheltered)+.16*sheltered*puddle,0.,1.);
   vec3 n=normalize(vNormal);
   vec3 lateral=dFdx(vWorld)*dFdy(p.y)-dFdy(vWorld)*dFdx(p.y);
   lateral*=sign(dFdx(p.x)*dFdy(p.y)-dFdy(p.x)*dFdx(p.y));
   vec3 right=normalize(lateral+vec3(1e-10,0.,0.)),forward=normalize(cross(n,right));
   n=normalize(n+(right*(asphalt.r*2.-1.)+forward*(asphalt.g*2.-1.))*(.72-.61*wet));
-  float light=max(0.,dot(n,uLight)),lit=shade();
+  float light=max(0.,dot(n,uLight)),lit=mix(shade(),1.,sheltered);
   vec3 c=mix(vec3(.108,.129,.141),vec3(.033,.054,.064),wet)*(.65+.66*asphalt.a-.05*wheel);
   float edge=stripe(abs(abs(p.x)-6.89),.057,fw.x);
   float dash=stripe(abs(mod(p.x+1.8,3.6)-1.8),.058,fw.x)*step(abs(p.x),5.2);
@@ -477,11 +506,13 @@ void main(){
   float joint=abs(mod(p.y+20.,40.)-20.);
   float grooves=.5+.5*cos(joint*270.);
   c=mix(c,vec3(.13,.17,.18)+(.18*grooves+.12*asphalt.a),stripe(joint,.085,fw.y)*(1.-smoothstep(.08,.38,fw.y)));
-  c=mix(c,vec3(.75,.85,.90),uSnow*(.90-.64*wheel+.06*puddle));
-  c*=keyLight()*(.55+.51*light+.19*uDay)*lit;
+  c=mix(c,vec3(.75,.85,.90),uSnow*(1.-sheltered)*(.90-.64*wheel+.06*puddle));
+  c*=mix(keyLight(1.-sheltered),vec3(.58,.66,.74),sheltered*.68)*mix(.55+.51*light+.19*uDay,.85,sheltered)*lit;
+  float pool=sheltered*(.5+.5*cos(vUv.y*.7854));
+  c+=mix(vec3(.1,.054,.019),vec3(.012,.095,.14),smoothstep(-6.,6.,p.x))*pool*(.35+wet);
   vec3 halfDir=normalize(normalize(cameraPosition-vWorld)+uLight);
-  c+=vec3(.75,.83,.9)*pow(max(dot(n,halfDir),0.),mix(20.,108.,wet))*wet*lit;
-  c+=uFlash*wet*vec3(.18,.23,.32);
+  c+=vec3(.75,.83,.9)*pow(max(dot(n,halfDir),1e-6),mix(20.,108.,wet))*wet*lit*(1.-sheltered);
+  c+=uFlash*(1.-sheltered)*wet*vec3(.18,.23,.32);
   pc_fragColor=vec4(atmosphere(c,0.),1.);
   gAux=vec4(0.,wet,1.,0.);
 }`,{...u,tNormal:uniform(textures.normal),tPuddle:uniform(textures.puddle)});
@@ -506,7 +537,7 @@ out vec2 vQuad;out float vPower;
 void main(){
   vec4 eye=modelViewMatrix*vec4(position,1.);
   float d=length(eye.xyz);
-  float pulse=.12+1.88*pow(.5+.5*cos(uTime*2.54+aPhase),4.);
+  float pulse=.12+1.88*pow(max(.5+.5*cos(uTime*2.54+aPhase),1e-6),4.);
   vPower=pulse*(.34+uLamps)*exp(-d*(.0018+.019*uFog*uFog))*(1.-smoothstep(380.,615.,d));
   vQuad=uv*2.-1.;
   eye.xy+=vQuad*(1.2+.011*d);eye.z+=.16;
@@ -535,12 +566,17 @@ export function createBarrierGlass(u){
 in vec2 vUv;in vec3 vWorld,vNormal;uniform vec3 cameraPosition,uMist;
 out vec4 result;
 void main(){
-  float f=pow(max(0.,1.-abs(dot(normalize(vNormal),normalize(cameraPosition-vWorld)))),3.);
+  float f=pow(max(1e-6,1.-abs(dot(normalize(vNormal),normalize(cameraPosition-vWorld)))),3.);
   float band=abs(fract(vUv.x*17.)-.5);
   float footprint=max(.00001,fwidth(vUv.x));
   float line=(1.-smoothstep(.018,.018+footprint*17.,band))*(1.-smoothstep(.002,.04,footprint));
   vec3 c=mix(vec3(.08,.29,.34),uMist*.8+vec3(.12,.24,.22),f);
-  result=vec4(c+line*.25,(.16+.29*f+.18*line)*softVisibility(.06));
+  vec4 pane=vec4(c+line*.25,.16+.29*f+.18*line);
+  if(vUv.y>1.5){
+    float trace=1.-smoothstep(.01,.095,abs(vUv.x-.4*(vUv.y-2.)-.25));
+    pane=vec4(mix(vec3(.008,.11,.23),vec3(.015,.51,.57),vUv.y-2.)+.12*trace,.5+.23*f);
+  }
+  result=vec4(pane.rgb,pane.a*softVisibility(.06));
 }`,u,{transparent:true,depthWrite:false,depthTest:false,side:T.DoubleSide,forceSinglePass:true});
 }
 export function createLowerTrafficMaterial(u){
@@ -553,10 +589,18 @@ void main(){
   float glow=exp(-pair*13.)*exp(-trail*8.);
   vec3 lamps=mix(vec3(2.2,1.64,1.04),vec3(2.1,.18,.085),side);
   float fade=smoothstep(320.,530.,abs(vUv.y));
-  float detail=1.-smoothstep(.04,.46,fwidth(vUv.x)*6.+fwidth(vUv.y)*.071);
-  vec3 c=vec3(.064,.091,.095)+lamps*glow*(.16+1.45*uLamps)*detail*(1.-fade);
+  vec2 footprint=fwidth(vUv);
+  float detail=1.-smoothstep(.04,.46,footprint.x*6.+footprint.y*.071);
+  if(vUv.x>1.5){
+    float direction=step(3.,vUv.x);
+    float head=fract(vUv.y*.048+(direction-.5)*uTime*1.58);
+    glow=exp(-head*5.4)*smoothstep(0.,.022,head)*(1.-smoothstep(.15,.5,abs(fract(vUv.x)-.5)));
+    lamps=mix(vec3(2.8,2.,1.15),vec3(3.,.26,.08),direction);
+    detail=1.-smoothstep(.08,.55,footprint.y*.048);
+  }
+  vec3 c=vec3(.064,.091,.095)+lamps*glow*(.55+1.45*uLamps)*detail*(1.-fade);
   pc_fragColor=vec4(atmosphere(c,.06+1.2*fade),1.);gAux=vec4(0.,0.,1.,0.);
-}`,u);
+}`,u,{side:T.DoubleSide});
 }
 export function createMarkerMaterial(u){
   return raw(meshVertex.replace('out vec3 vWorld','in vec3 color; out vec3 vTint; out vec3 vWorld')
@@ -564,18 +608,20 @@ export function createMarkerMaterial(u){
 in vec3 vTint;uniform float uLamps,uWet,uTime;
 void main(){
   float beacon=step(vTint.g,.06);
-  float power=mix(.45+1.35*uLamps+.45*uWet,.35+2.5*pow(.5+.5*cos(uTime*4.),6.),beacon);
+  float lamps=max(uLamps,uShelter*.92);
+  float power=mix(.45+1.35*lamps+.45*uWet,.35+2.5*pow(max(.5+.5*cos(uTime*4.),1e-6),6.),beacon);
   pc_fragColor=vec4(atmosphere(vTint*power,0.),1.);gAux=vec4(0.,0.,1.,0.);
-}`,u);
+}`,u,{side:T.DoubleSide});
 }
 export function createLampHalo(u){
   return raw(precision+`
 in vec3 position;in vec2 uv;out vec2 vUV;uniform mat4 modelViewMatrix,projectionMatrix;
 void main(){vUV=uv;vec4 eye=modelViewMatrix*vec4(position,1.);
   eye.xy+=(uv-.5)*2.15;eye.z+=.12;gl_Position=projectionMatrix*eye;}`,
-  precision+fxDepth+`in vec2 vUV;uniform float uLamps;out vec4 result;
+  precision+fxDepth+`in vec2 vUV;uniform float uLamps,uShelter;out vec4 result;
 void main(){float r=length(vUV-.5)*2.;
-  result=vec4(1.,.75,.44,max(0.,exp(-r*r*6.)-.0025)*uLamps*.38*softVisibility(.10));}`,
+  vec3 tint=mix(vec3(1.,.75,.44),vec3(.38,.91,1.),uShelter);
+  result=vec4(tint,max(0.,exp(-r*r*6.)-.0025)*max(uLamps,uShelter*.92)*.38*softVisibility(.10));}`,
   u,{transparent:true,depthTest:false,depthWrite:false,blending:T.AdditiveBlending});
 }
 
@@ -619,8 +665,8 @@ void main(){
   if(uIntensity<=.001) discard;
   vec3 n=normalize(vNormal);
   vec3 eye=normalize(cameraPosition-vWorld);
-  float edge=pow(clamp(abs(dot(n,eye)),0.,1.),1.75);
-  float along=smoothstep(0.,.075,vUv.y)*pow(clamp(1.-vUv.y,0.,1.),1.85);
+  float edge=pow(max(min(abs(dot(n,eye)),1.),1e-6),1.75);
+  float along=smoothstep(0.,.075,vUv.y)*pow(max(min(1.-vUv.y,1.),1e-6),1.85);
   float medium=1.+uFog*1.35+uRain*.42+uSnow*.55;
   float alpha=clamp(edge*along*uIntensity*medium*.32,0.,1.)*softVisibility(uSoftSpan);
   if(alpha<=.0005) discard;

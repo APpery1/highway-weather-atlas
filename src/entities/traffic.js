@@ -227,19 +227,19 @@ function createFleet(scene,fx,u){
   const surfaces={
     paint:finishes[0],glass:cel('#244052',.53,.82),trim:cel('#263340',.14,.11),
     alloy:cel('#bdc8c6',.67,.63),cargo:cel('#e8e5d9',.39,.17),wing:cel('#31405a',.86,.62),
-    head:cel('#cadada',.77,.27,'#fff4d6'),fog:cel('#d4ad74',.77,.13,'#ffbe50'),
-    tail:cel('#ab283b',.77,.23,'#ff192c'),stop:cel('#771b2e',.77),left:cel('#a66428',.77)
+    fog:cel('#d4ad74',.77,.13,'#ffbe50'),stop:cel('#771b2e',.77),left:cel('#a66428',.77)
   };
   surfaces.right=surfaces.left;
   const bright=cel('#ff261c',.77,0,'#ff0e18',13.2),amber=cel('#ffb228',.77,0,'#ff9400',9.8);
   const tire=cel('#1f2934',.14,.04),hub=cel('#a6b9c3',.66,.72);
-  const pool=createGroundPoolFXMaterial(u,{color:'#ffedbe',falloff:2.6,softSpan:.055});
   const plane=new T.PlaneGeometry(4.5,9).rotateX(-Math.PI/2);
   const root=new T.Group(),lights=new T.Group();
   scene.add(root);fx.add(lights);
   const frame=sampleLane(0,0),matrix=new T.Matrix4(),back=new T.Vector3();
   function makeSlot(){
     const car=new T.Group(),body=new T.Group(),parts={},axles=[];
+    const pool=createGroundPoolFXMaterial(u,{color:'#ffedbe',falloff:2.6,softSpan:.055});
+    materials.add(pool);
     const spot=new T.Mesh(plane,pool);
     root.add(car);lights.add(spot);car.add(body);
     car.visible=spot.visible=false;
@@ -248,6 +248,10 @@ function createFleet(scene,fx,u){
       m.layers.enable(1);parent.add(m);return m;
     }
     for(const key in surfaces)parts[key]=mesh(body,models[0].geometry[key]||models[0].geometry.paint,surfaces[key]);
+    // The lead vehicle can be under cover while the rest are still in daylight.
+    const head=cel('#cadada',.77,.27,'#fff4d6'),tail=cel('#ab283b',.77,.23,'#ff192c');
+    parts.head=mesh(body,models[0].geometry.head,head);
+    parts.tail=mesh(body,models[0].geometry.tail,tail);
     for(let i=0;i<4;i++){
       const pivot=new T.Group();car.add(pivot);axles.push(pivot);
       for(const mat of [tire,hub]){
@@ -255,7 +259,7 @@ function createFleet(scene,fx,u){
         if(!(i&1))m.rotation.y=Math.PI;
       }
     }
-    return {car,body,parts,axles,spot};
+    return {car,body,parts,axles,spot,head,tail};
   }
   function fit(slot,index,color){
     const {geometry,wheels,spec}=models[index],{car,parts,axles}=slot;
@@ -273,15 +277,17 @@ function createFleet(scene,fx,u){
   }
   function present(slots,alpha,weather){
     const mode=weather.headlight,lit=mode!=='daytime',fog=mode==='fog'||mode==='low-fog'||mode==='fog-low';
-    surfaces.head.uniforms.uGlow.value=mode==='high'?4.5:mode==='fog'?.8:lit?2.8:0;
+    const head=mode==='high'?4.5:mode==='fog'?.8:lit?2.8:0;
     surfaces.fog.uniforms.uGlow.value=fog?3.8:0;
-    surfaces.tail.uniforms.uGlow.value=lit?2.5:.44;
-    pool.uniforms.uIntensity.value=mode==='high'?.59:fog?.46:.31;
+    const intensity=mode==='high'?.59:fog?.46:.31;
     for(let i=0;i<slots.length;i++){
       const v=slots[i];if(!v.active)continue;
       const {car,body,parts,axles,spot,spec}=v;
       const s=T.MathUtils.lerp(v.prevS,v.s,alpha),lane=T.MathUtils.lerp(v.prevLane,v.lane,alpha);
       const {pos,right,up,tangent}=sampleLane(s,lane,0,frame);
+      const shelter=T.MathUtils.smoothstep(Math.max(frame.shelter,.35*u.uShelter.value),.05,.48);
+      v.head.uniforms.uGlow.value=Math.max(head,2.8*shelter)+.6*shelter;
+      v.tail.uniforms.uGlow.value=(lit?2.5:.44)+(lit?.56:2.16)*shelter;
       car.position.copy(pos).sub(u.uOriginOffset.value);
       matrix.makeBasis(right,up,back.copy(tangent).negate());
       car.quaternion.setFromRotationMatrix(matrix);
@@ -291,12 +297,13 @@ function createFleet(scene,fx,u){
       const spin=-(v.spin-(v.s-s)/spec.r);
       for(let j=0;j<4;j++)axles[j].rotation.x=spin;
       parts.stop.material=v.braking?bright:surfaces.stop;
-      parts.tail.material=v.braking?bright:surfaces.tail;
+      parts.tail.material=v.braking?bright:v.tail;
       const blink=v.signal!==0&&((v.clock+(v.state==='evading'?v.noticeTime:0))*2.4)%1<.56;
       parts.left.material=blink&&v.signal<0?amber:surfaces.left;
       parts.right.material=blink&&v.signal>0?amber:surfaces.right;
-      spot.visible=lit;
-      if(lit){
+      spot.material.uniforms.uIntensity.value=intensity*(lit?1:T.MathUtils.smoothstep(frame.shelter,.05,.32));
+      spot.visible=spot.material.uniforms.uIntensity.value>.001;
+      if(spot.visible){
         spot.quaternion.copy(car.quaternion);
         spot.position.copy(car.position).addScaledVector(tangent,spec.length*.5+3.4).addScaledVector(up,.072);
       }
@@ -308,7 +315,7 @@ function createFleet(scene,fx,u){
       for(const key in m.geometry)m.geometry[key].dispose();
       for(const g of m.wheels)g.dispose();
     }
-    materials.forEach(m=>m.dispose());pool.dispose();plane.dispose();
+    materials.forEach(m=>m.dispose());plane.dispose();
   }
   return {makeSlot,fit,present,dispose};
 }

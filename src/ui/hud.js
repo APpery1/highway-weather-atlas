@@ -1,8 +1,10 @@
+import { createContainer } from '../platform/container.js';
 import { weatherKeys, weatherPresets } from '../config/weather.js';
 import { BIKE_LIVERIES, HELMET_SKINS, LAOSJI } from '../config/customization.js';
 import { LAOSJI_TARGET } from '../config/achievements.js';
 import { createKeybinds, formatKeyCode } from '../config/keybinds.js';
 import { LANE_COUNT } from '../world/trackMath.js';
+import { createSwipeSteer } from './swipeSteer.js';
 
 const SWATCHES = ['#a993fc', '#00e5a0', '#5471cd', '#ffd426', '#b6ecff', '#bbaba2'];
 
@@ -41,7 +43,8 @@ export function isFullscreen() {
 
 export function isFullscreenSupported() {
   const root = document.documentElement;
-  return !!(root && (root.requestFullscreen || root.webkitRequestFullscreen));
+  return !!(root && (root.requestFullscreen ? document.fullscreenEnabled !== false
+    : root.webkitRequestFullscreen && document.webkitFullscreenEnabled !== false));
 }
 
 export function toggleFullscreen() {
@@ -106,12 +109,32 @@ export function createHUD(actions) {
   const odHint = $('odHint'), touchOverload = $('touchOverload');
   const overloadBanner = $('overloadBanner'), overloadLabel = $('overloadLabel');
   const overloadChain = $('overloadChain'), overloadTime = $('overloadTime');
+  // Dock the live banner in place of the duplicate OD row. No per-frame layout reads.
+  const alerts = document.querySelector('.race-alerts');
+  const sideHUD = window.matchMedia('(orientation: landscape) and (pointer: coarse), (orientation: landscape) and (max-width: 900px), (orientation: landscape) and (max-height: 520px)');
+  function dockOverload() {
+    if (sideHUD.matches) instruments.append(overloadBanner);
+    else alerts.prepend(overloadBanner);
+  }
+  on(sideHUD, 'change', dockOverload);
+  dockOverload();
   const overloadFuse = $('overloadFuse'), overloadBonus = $('overloadBonus');
   const fpsEl = $('fps');
   const simStatusEl = $('simStatus');
   const shotNumberEl = $('shotNumber');
   const cameraLabelEl = $('cameraLabel');
+  const safetyScreen = $('safetyScreen');
+  const acceptSafety = $('acceptSafety');
   const pauseModal = $('pauseModal');
+  const pauseBack = $('pauseBack');
+  const resume = $('resume');
+  const driveSummary = $('driveSummary');
+  const systemSummary = $('systemSummary');
+  const pages = {
+    home: { panel: $('pauseHome') },
+    drive: { panel: $('driveSettings'), entry: $('openDriveSettings'), title: '驾驶与环境' },
+    system: { panel: $('systemSettings'), entry: $('openSystemSettings'), title: '系统设置' }
+  };
   const startScreen = $('startScreen');
   const guideModal = $('guideModal');
   const garageModal = $('garageModal');
@@ -138,8 +161,8 @@ export function createHUD(actions) {
   const mobileRestartBtn = $('mobileRestart');
   const mobileViewBtn = $('mobileView');
   const touchControls = $('touchControls');
-  const touchLeftBtn = $('touchLeft');
-  const touchRightBtn = $('touchRight');
+  const steerPad = $('touchSteerPad'), swipeDot = $('swipeDot');
+  const swipeLeft = $('swipeLeft'), swipeRight = $('swipeRight');
   const touchBrakeBtn = $('touchBrake');
   const touchThrottleBtn = $('touchThrottle');
   const rotateEnterLandscapeBtn = $('rotateEnterLandscape');
@@ -167,7 +190,10 @@ export function createHUD(actions) {
   let isCrashing = false;
   let isChallengeGameOver = false;
   let isSettlementOpen = false;
-  let fullscreenActive = isFullscreen();
+  const runsModal = $('runsModal');
+  const container = createContainer(actions.sdk, document.documentElement.style, handleFullscreenChange);
+  const fullscreenState = () => container.enabled ? container.active : isFullscreen();
+  let fullscreenActive = fullscreenState();
   let renderedFullscreen = null;
   let recording = null, overloadHint = '', crashHint = '';
   // Keyboard codes (strings) and captured pointers (numbers) have disjoint identities.
@@ -179,7 +205,7 @@ export function createHUD(actions) {
     actions.onUserGesture?.();
   }
 
-  function syncFullscreenUI(active = isFullscreen()) {
+  function syncFullscreenUI(active) {
     fullscreenActive = active;
     if (renderedFullscreen === active) return;
     renderedFullscreen = active;
@@ -196,19 +222,18 @@ export function createHUD(actions) {
     }
   }
 
-  if (!isFullscreenSupported()) {
-    if (fullscreenBtn) fullscreenBtn.hidden = true;
-    if (pauseFullscreen) pauseFullscreen.hidden = true;
-  }
-  syncFullscreenUI(fullscreenActive);
-
-  const handleFullscreenChange = () => {
-    const active = isFullscreen();
+  function handleFullscreenChange() {
+    const unsupported = !container.enabled && !isFullscreenSupported();
+    if (fullscreenBtn) fullscreenBtn.hidden = unsupported;
+    if (pauseFullscreen) pauseFullscreen.hidden = unsupported;
+    const active = fullscreenState();
     const changed = active !== fullscreenActive;
     syncFullscreenUI(active);
-    if (active && isTouchDevice()) tryLockLandscape();
-    if (changed) actions.onFullscreenChange?.(active);
-  };
+    if (!changed) return;
+    if (active && !container.enabled && isTouchDevice()) tryLockLandscape();
+    actions.onFullscreenChange?.(active);
+  }
+  handleFullscreenChange();
   on(document, 'fullscreenchange', handleFullscreenChange);
   on(document, 'webkitfullscreenchange', handleFullscreenChange);
 
@@ -230,10 +255,25 @@ export function createHUD(actions) {
     }
   }
 
+  function toggleDisplay() {
+    return container.enabled ? container.request(!container.active) : toggleFullscreen();
+  }
+
+  function enterDrivingMode() {
+    if (!isTouchDevice() && !container.enabled) return;
+    if (container.enabled) container.request(true);
+    else if (!actions.sdk) enterLandscapeFullscreen();
+    else container.ready.then(() => {
+      if (abort.signal.aborted) return;
+      if (container.enabled) container.request(true);
+      else enterLandscapeFullscreen();
+    });
+  }
+
   on(touchPortrait, 'change', actions.onRotateChange);
   on(rotateEnterLandscapeBtn, 'click', () => {
     gesture();
-    enterLandscapeFullscreen();
+    enterDrivingMode();
   });
   on(rotateDismissBtn, 'click', () => {
     gesture();
@@ -268,7 +308,7 @@ export function createHUD(actions) {
 
   function releaseSteer(id) {
     if (!heldSteers.delete(id)) return;
-    // Map retains press order, including both aliases and multiple fingers on one side.
+    // Map retains press order across key aliases and the steering finger.
     let dir = 0;
     for (const held of heldSteers.values()) dir = held;
     if (dir !== inputSnapshot.steerHold) actions.resetSteerHold();
@@ -279,8 +319,7 @@ export function createHUD(actions) {
     heldSteers.clear();
     inputSnapshot.steerHold = 0;
     actions.resetSteerHold();
-    clearLeft();
-    clearRight();
+    clearSwipe();
   }
 
   function clearInputs() {
@@ -294,12 +333,44 @@ export function createHUD(actions) {
     clearOverload();
   }
 
+  // Keep the document modal until the renderer has completed its first frame.
+  function readySafety() {
+    if (!safetyScreen.open) return;
+    acceptSafety.textContent = '我已知晓';
+    acceptSafety.disabled = false;
+    acceptSafety.focus();
+  }
+
+  function dismissSafety() {
+    safetyScreen.close();
+    document.body.classList.remove('safety-pending');
+  }
+
+  function acceptWarning() {
+    if (acceptSafety.disabled || !safetyScreen.open) return;
+    dismissSafety();
+    setTitleOpen(true, true);
+    $('startGame').focus({ preventScroll: true });
+  }
+  on(acceptSafety, 'click', acceptWarning);
+
+  // Modal inertness handles real input; also reject redirected events on hidden controls.
+  function guardSafety(e) {
+    if (safetyScreen.open && (!(e.target instanceof Node) || !safetyScreen.contains(e.target))) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }
+  for (const type of ['click', 'pointerdown', 'input']) on(window, type, guardSafety, { capture: true });
+
   function setTitleOpen(open, instant) {
+    // The local programmatic start can leave the title before a user gesture.
+    if (!open && safetyScreen.open) dismissSafety();
     titleOpen = open;
     document.body.classList.toggle('title-active', open);
     document.body.classList.toggle('launching', !open && !instant);
-    startScreen.inert = !open;
-    startScreen.hidden = !open && instant;
+    startScreen.inert = !open || safetyScreen.open;
+    startScreen.hidden = safetyScreen.open || (!open && instant);
     startScreen.classList.toggle('leaving', !open && !instant);
     if (open) startScreen.scrollTop = 0;
   }
@@ -315,8 +386,59 @@ export function createHUD(actions) {
     } else guideModal.close();
   }
 
+  function showPage(name) {
+    const previous = pages[pauseModal.dataset.page];
+    const page = pages[name];
+    const home = name === 'home';
+    pauseModal.dataset.page = name;
+    for (const item of Object.values(pages)) item.panel.hidden = item !== page;
+    $('pauseTitle').textContent = page.title || (titleOpen ? '游戏设置' : '游戏暂停');
+    resume.hidden = !home;
+    pauseBack.hidden = home;
+    pauseModal.scrollTop = 0;
+    if (pauseModal.open) (home ? previous.entry || resume : pauseBack).focus();
+  }
+
+  function backFromMenu() {
+    if (pauseModal.dataset.page === 'home') actions.setPauseMenuOpen(false);
+    else showPage('home');
+  }
+  on(pages.drive.entry, 'click', () => showPage('drive'));
+  on(pages.system.entry, 'click', () => showPage('system'));
+  on(pauseBack, 'click', backFromMenu);
+
+  function refreshRuns() {
+    const runs = actions.getRuns();
+    $('runsEmpty').hidden = runs.length > 0;
+    const date = new Intl.DateTimeFormat('zh-CN', {
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
+    });
+    const rows = runs.map(({ score, at }, i) => {
+      const row = document.createElement('li');
+      const rank = document.createElement('b');
+      const points = document.createElement('strong');
+      const time = document.createElement('time');
+      rank.textContent = String(i + 1).padStart(2, '0');
+      points.textContent = score.toLocaleString('en-US');
+      time.dateTime = new Date(at).toISOString();
+      time.textContent = date.format(at);
+      row.append(rank, points, time);
+      return row;
+    });
+    $('runList').replaceChildren(...rows);
+  }
+  function openRuns() {
+    refreshRuns();
+    runsModal.showModal();
+    runsModal.scrollTop = 0;
+  }
+  on($('openRuns'), 'click', openRuns);
+  on($('settleRuns'), 'click', openRuns);
+  on($('closeRuns'), 'click', () => runsModal.close());
+
   function setPauseMenuOpen(open) {
     if (!open) {
+      if (runsModal.open) runsModal.close();
       setGarageModalOpen(false);
       setKeybindModalOpen(false);
     }
@@ -324,7 +446,7 @@ export function createHUD(actions) {
     if (open) {
       if (garageModal.open) setGarageModalOpen(false);
       clearInputs();
-      $('pauseTitle').textContent = titleOpen ? '系统设置' : '暂停 · 系统设置';
+      showPage('home');
       $('resumeLabel').textContent = titleOpen ? '返回标题' : '继续游戏';
       pauseRestart.hidden = titleOpen;
       pauseRestart.disabled = titleOpen;
@@ -397,7 +519,10 @@ export function createHUD(actions) {
       clearInputs();
       keybindModal.showModal();
       keybindModal.scrollTop = 0;
-    } else keybindModal.close();
+    } else {
+      keybindModal.close();
+      if (pauseModal.dataset.page === 'system') $('openKeybinds').focus();
+    }
   }
 
   function cancelKeybind() {
@@ -469,6 +594,7 @@ export function createHUD(actions) {
       garageModal.scrollTop = 0;
     } else garageModal.close();
     document.body.classList.toggle('garage-open', open);
+    if (!open) $(pauseModal.open ? 'openGarage' : 'openTitleGarage').focus();
     actions.onGarageChange(open);
   }
   on($('openGarage'), 'click', () => setGarageModalOpen(true));
@@ -478,7 +604,8 @@ export function createHUD(actions) {
   on($('resetGarage'), 'click', actions.resetGarage);
   on(garageModal, 'cancel', e => { e.preventDefault(); setGarageModalOpen(false); });
 
-  function toggleMenu() {
+  function toggleMenu(event) {
+    if (!pauseModal.open) event?.currentTarget.focus({ preventScroll: true });
     gesture();
     actions.setPauseMenuOpen(!pauseModal.open);
   }
@@ -493,13 +620,13 @@ export function createHUD(actions) {
   on($('resume'), 'click', toggleMenu);
   on(pauseModal, 'cancel', e => {
     e.preventDefault();
-    actions.setPauseMenuOpen(false);
+    backFromMenu();
   });
   for (const btn of modeOptions) on(btn, 'click', () => actions.setMode(btn.dataset.mode));
   for (const btn of cameraOptions) on(btn, 'click', () => actions.setCamera(Number(btn.dataset.camera)));
   on(pauseMute, 'click', actions.toggleMute);
   on(pauseRadio, 'click', actions.toggleRadio);
-  on(pauseFullscreen, 'click', () => { gesture(); toggleFullscreen(); });
+  on(pauseFullscreen, 'click', () => { gesture(); toggleDisplay(); });
   on(pauseRestart, 'click', () => {
     if (titleOpen) return;
     gesture();
@@ -528,7 +655,7 @@ export function createHUD(actions) {
   // Desktop & drawer action bindings
   on(viewBtn, 'click', () => { gesture(); actions.cycleCamera(); });
   on(boltBtn, 'click', () => { gesture(); actions.triggerLightning(); });
-  on(fullscreenBtn, 'click', () => { gesture(); toggleFullscreen(); });
+  on(fullscreenBtn, 'click', () => { gesture(); toggleDisplay(); });
   on(muteBtn, 'click', () => { gesture(); actions.toggleMute(); });
   on(radioBtn, 'click', () => { gesture(); actions.toggleRadio(); });
   on(modeBtn, 'click', () => { gesture(); actions.toggleMode(); });
@@ -572,6 +699,10 @@ export function createHUD(actions) {
     releaseSteer(id);
   }
 
+  function touchBlocked() {
+    return titleOpen || guideModal.open || pauseModal.open || isCrashing || isChallengeGameOver || isSettlementOpen;
+  }
+
   // Capture each finger independently, even when a second finger presses the same button.
   function bindTouch(el, action) {
     const pointers = new Set();
@@ -583,7 +714,7 @@ export function createHUD(actions) {
     on(el, 'pointerdown', e => {
       e.preventDefault();
       e.stopPropagation();
-      if (titleOpen || guideModal.open || pauseModal.open || isCrashing || isChallengeGameOver) return;
+      if (touchBlocked()) return;
       gesture();
       if (drawerOpen) setDrawerOpen(false);
       try { el.setPointerCapture(e.pointerId); } catch {}
@@ -600,8 +731,60 @@ export function createHUD(actions) {
     };
   }
 
-  const clearLeft = bindTouch(touchLeftBtn, 'left');
-  const clearRight = bindTouch(touchRightBtn, 'right');
+  // Own one finger locally: the device's primary pointer may already be on the throttle.
+  let swipeId = null, swipe, padBounds;
+  function clearSwipe() {
+    if (swipeId === null) return;
+    const id = swipeId;
+    swipeId = null;
+    if (swipe.end()) releaseSteer(id);
+    swipeDot.hidden = true;
+    try {
+      if (steerPad.hasPointerCapture(id)) steerPad.releasePointerCapture(id);
+    } catch {}
+  }
+
+  function trackSwipe(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === 'pointerdown') {
+      if (swipeId !== null || touchBlocked()) return;
+      gesture();
+      if (drawerOpen) setDrawerOpen(false);
+      swipeLeft.classList.remove('kick');
+      swipeRight.classList.remove('kick');
+      try { steerPad.setPointerCapture(e.pointerId); } catch {}
+      swipeId = e.pointerId;
+      padBounds = steerPad.getBoundingClientRect();
+      swipe = createSwipeSteer({ threshold: Math.max(18, Math.min(30, window.innerWidth * .042)) });
+      swipe.start(e.clientX, e.clientY);
+      swipeDot.hidden = false;
+    } else {
+      if (e.pointerId !== swipeId) return;
+      if (e.type !== 'pointermove' || touchBlocked()) return clearSwipe();
+      const event = swipe.move(e.clientX, e.clientY);
+      if (event?.release) releaseSteer(swipeId);
+      if (event?.press) {
+        pressSteer(swipeId, event.press);
+        (event.press < 0 ? swipeLeft : swipeRight).classList.add('kick');
+      }
+    }
+    swipeDot.style.transform = `translate3d(${e.clientX - padBounds.left}px, ${e.clientY - padBounds.top}px, 0)`;
+  }
+  for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) {
+    on(steerPad, type, trackSwipe);
+  }
+  for (const type of ['pointerup', 'pointercancel']) {
+    on(window, type, e => {
+      if (e.pointerId === swipeId) clearSwipe();
+    }, { capture: true });
+  }
+  for (const arrow of [swipeLeft, swipeRight]) {
+    const clearKick = () => arrow.classList.remove('kick');
+    on(arrow, 'animationend', clearKick);
+    on(arrow, 'animationcancel', clearKick);
+  }
+
   const clearBrake = bindTouch(touchBrakeBtn, 'brake');
   const clearThrottle = bindTouch(touchThrottleBtn, 'throttle');
   const clearOverload = bindTouch(touchOverload, 'overload');
@@ -635,9 +818,26 @@ export function createHUD(actions) {
   on(canvas, 'pointercancel', endCanvasDrag);
   on(canvas, 'lostpointercapture', endCanvasDrag);
 
+  let consentKey = null;
   on(window, 'keydown', e => {
+    if (runsModal.open) return;
     const escape = e.key === 'Escape' || e.code === 'Escape';
     const modified = e.ctrlKey || e.metaKey || e.altKey;
+    const activate = e.key === 'Enter' || e.code === 'Space' || e.key === ' ';
+    if (safetyScreen.open) {
+      if (e.key === 'Tab' || escape || activate) e.preventDefault();
+      if (e.key === 'Tab') acceptSafety.focus();
+      else if (activate && !modified && !e.repeat && !e.isComposing) {
+        consentKey = e.code || e.key;
+        acceptWarning();
+      }
+      return;
+    }
+    // A held confirmation key must not activate the newly focused control.
+    if (activate && e.repeat && (titleOpen || pauseModal.open)) {
+      e.preventDefault();
+      return;
+    }
     if (garageModal.open) {
       if (escape) {
         e.preventDefault();
@@ -661,7 +861,8 @@ export function createHUD(actions) {
       e.preventDefault();
       if (e.repeat) return;
       if (guideModal.open) setGuideOpen(false);
-      else if (pauseModal.open || !titleOpen) toggleMenu();
+      else if (pauseModal.open) backFromMenu();
+      else if (!titleOpen) toggleMenu();
       return;
     }
     if (guideModal.open) return;
@@ -669,7 +870,7 @@ export function createHUD(actions) {
     const weather = /^Digit[1-6]$/.test(e.code);
     if (titleOpen || pauseModal.open) {
       // Keep native keyboard activation for buttons and the 2D link.
-      if (e.code === 'Space' && document.activeElement?.matches('button')) return;
+      if (activate && document.activeElement?.matches('button, a')) return;
       if (!pauseModal.open && e.key === 'Enter' && !e.repeat && !document.activeElement?.matches('button, a')) {
         e.preventDefault();
         actions.startGame(e.isTrusted);
@@ -687,7 +888,7 @@ export function createHUD(actions) {
     switch (action) {
       case 'camera': actions.cycleCamera(); break;
       case 'lightning': actions.triggerLightning(); break;
-      case 'fullscreen': toggleFullscreen(); break;
+      case 'fullscreen': toggleDisplay(); break;
       case 'mode': actions.toggleMode(); break;
       case 'restart': actions.resetRun(); break;
       case 'mute': actions.toggleMute(); break;
@@ -696,8 +897,17 @@ export function createHUD(actions) {
       default: pressControl(action, e.code);
     }
   });
-  on(window, 'keyup', e => releaseControl(e.code));
+  on(window, 'keyup', e => {
+    // Space normally clicks on release. The title may already have focus by then.
+    if (consentKey === (e.code || e.key)) {
+      consentKey = null;
+      e.preventDefault();
+      return;
+    }
+    if (!safetyScreen.open) releaseControl(e.code);
+  });
   on(window, 'blur', () => {
+    consentKey = null;
     clearInputs();
     actions.onBlur?.();
   });
@@ -737,9 +947,12 @@ export function createHUD(actions) {
     const soundOn = !vm.audioMuted;
     for (const btn of modeOptions) btn.setAttribute('aria-pressed', String(btn.dataset.mode === vm.gameMode));
     for (const btn of cameraOptions) btn.setAttribute('aria-pressed', String(Number(btn.dataset.camera) === vm.cameraPreset));
+    const drive = `${isChallenge ? '挑战' : '休闲'} · ${vm.cameraLabel} · ${weatherPresets[vm.weatherKey].label}`;
+    const system = `${soundOn ? '音效开启' : '静音'} · 电台${vm.radioEnabled ? '开启' : '关闭'} · 按键`;
+    if (driveSummary.textContent !== drive) driveSummary.textContent = drive;
+    if (systemSummary.textContent !== system) systemSummary.textContent = system;
     pauseMute.setAttribute('aria-pressed', String(soundOn));
     pauseRadio.setAttribute('aria-pressed', String(vm.radioEnabled));
-    syncFullscreenUI(isFullscreen());
     if (muteBtn) muteBtn.setAttribute('aria-pressed', String(soundOn));
     if (radioBtn) radioBtn.setAttribute('aria-pressed', String(vm.radioEnabled));
     if (modeBtn) modeBtn.setAttribute('aria-pressed', String(isChallenge));
@@ -839,7 +1052,7 @@ export function createHUD(actions) {
       settlementOverlay.hidden = !settleOpen;
       if (settleOpen) {
         $('settleReward').hidden = !vm.earnedThisRun;
-        $('settleRestart').hidden = vm.earnedThisRun;
+        $('settleRestartHint').hidden = vm.earnedThisRun;
         const total = Math.max(0, Math.round(vm.finalScore || 0));
         const best = Math.max(0, Math.round(vm.bestScore || 0));
         const cruise = Math.max(0, Math.round(vm.cruiseScore || 0));
@@ -872,8 +1085,8 @@ export function createHUD(actions) {
       laneLights[i].classList.toggle('target', i === vm.targetLane);
     }
 
-    if (touchLeftBtn) touchLeftBtn.classList.toggle('at-edge', vm.targetLane <= 0);
-    if (touchRightBtn) touchRightBtn.classList.toggle('at-edge', vm.targetLane >= LANE_COUNT - 1);
+    swipeLeft.classList.toggle('at-edge', vm.targetLane <= 0);
+    swipeRight.classList.toggle('at-edge', vm.targetLane >= LANE_COUNT - 1);
 
     if (fpsEl) fpsEl.textContent = String(Math.round(vm.fps));
     if (simStatusEl) {
@@ -892,6 +1105,7 @@ export function createHUD(actions) {
   }
 
   function dispose() {
+    container.dispose();
     setGuideOpen(false);
     setPauseMenuOpen(false);
     if (settlementOverlay) settlementOverlay.hidden = true;
@@ -916,11 +1130,16 @@ export function createHUD(actions) {
     isGuideOpen: () => guideModal.open,
     setPauseMenuOpen,
     isPauseMenuOpen: () => pauseModal.open,
+    readySafety,
+    isSafetyOpen: () => safetyScreen.open,
     setDrawerOpen,
     isDrawerOpen,
     shouldPromptRotation: () => touchPortrait.matches && !document.body.classList.contains('portrait-dismissed'),
-    isFullscreen,
-    toggleFullscreen,
+    isFullscreen: fullscreenState,
+    toggleFullscreen: toggleDisplay,
+    enterDrivingMode,
+    refreshRuns,
+    setSaveStatus(text) { $('saveStatus').textContent = text; },
     dispose
   };
 }

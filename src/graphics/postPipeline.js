@@ -11,19 +11,19 @@ const stylize = head + `
 uniform sampler2D tAux,tSceneDepth;
 uniform mat4 uInvProj,uProj,uView;
 uniform vec2 uClip;
-uniform float uTime,uFlash;
+uniform float uTime,uFlash,uShelter;
 uniform vec3 uRim;
 float zAt(vec2 q){
   return uClip.x*uClip.y/(uClip.y-textureLod(tSceneDepth,q,0.0).r*(uClip.y-uClip.x));
 }
 vec3 reflection(vec3 p,vec3 n){
   vec3 ray=reflect(normalize(p),n);
-  float fres=.085+.40*pow(max(0.,1.-abs(dot(n,normalize(p)))),3.);
+  float fres=.085+.40*pow(max(1e-6,1.-abs(dot(n,normalize(p)))),3.);
   float wave=.44*sin(p.z*1.7+uTime*1.45)+.21*cos(p.z*3.4-p.x*.52-uTime);
   vec2 ripple=uPixel*vec2(wave,0.)*(1.-smoothstep(4.,62.,-p.z));
   float ign=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
   float travel=.08+.14*ign, prev=travel;
-  vec3 mirror=uRim*.64;
+  vec3 mirror=mix(uRim*.64,vec3(.07,.13,.17),uShelter);
   for(int i=0;i<28;i++){
     prev=travel; travel+=.13+travel*.175;
     vec3 v=p+ray*travel;
@@ -50,9 +50,9 @@ vec3 reflection(vec3 p,vec3 n){
       }
       break;
     }
-    if(depth>uClip.y*.97) mirror=textureLod(tInput,uv+ripple,0.0).rgb;
+    if(depth>uClip.y*.97) mirror=mix(textureLod(tInput,uv+ripple,0.0).rgb,vec3(.07,.13,.17),uShelter);
   }
-  return fres*(mirror+uFlash*vec3(.13,.17,.25));
+  return fres*(mirror+uFlash*(1.-uShelter)*vec3(.13,.17,.25));
 }
 void main(){
   vec4 a=textureLod(tAux,vUv,0.0); float d=zAt(vUv);
@@ -103,7 +103,7 @@ void main(){
 }`;
 const composite = head + `
 uniform sampler2D tAux,tBloom,tSceneDepth;
-uniform float uTime,uRainLens,uSpeedNorm,uOverdrive,uOverdrivePulse;
+uniform float uTime,uRainLens,uSpeedNorm,uOverdrive,uOverdrivePulse,uShelter;
 uniform float uOverload,uOverloadExtreme,uOverloadPulse,uOverloadBrake,uOverloadThrust,uOverloadThrustPulse;
 float hash(vec2 p){return fract(sin(dot(p,vec2(49.7,87.3)))*21346.1);}
 vec3 slipstream(vec2 radial,float r){
@@ -126,7 +126,8 @@ void main(){
   vec2 uv=vUv; float glint=0.;
   vec4 aux=textureLod(tAux,vUv,0.0);
   bool hero=aux.a>.5;
-  if(!hero && uRainLens>.01){
+  float rainLens=uRainLens*(1.-smoothstep(.05,.75,uShelter));
+  if(!hero && rainLens>.01){
     vec2 grid=uv*vec2(12.*uPixel.y/uPixel.x,12.);
     grid.y+=uTime*.17;
     vec2 cell=floor(grid);
@@ -135,9 +136,9 @@ void main(){
     float radius=.044+.12*size*size;
     vec2 q=(fract(grid)-at)*vec2(1.,mix(.96,.75,size))/radius;
     float r2=dot(q,q);
-    if(r2<1. && hash(cell+3.)<.31*uRainLens){
+    if(r2<1. && hash(cell+3.)<.31*rainLens){
       vec3 normal=vec3(q,sqrt(max(0.,1.-r2)));
-      float strength=(1.-smoothstep(.55,1.,r2))*uRainLens;
+      float strength=(1.-smoothstep(.55,1.,r2))*rainLens;
       uv+=normal.xy*normal.z*.008*strength;
       float lowerArc=exp(-54.*(r2-.57)*(r2-.57))*smoothstep(.04,.64,-q.y);
       float sparkle=pow(max(1e-6,dot(normal,normalize(vec3(-.38,.46,.80)))),34.);

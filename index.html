@@ -5,9 +5,11 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
     <meta name="theme-color" content="#fff9ed">
     <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="./src/ui/styles.css">
+    <link rel="stylesheet" href="./src/styles.css">
     <title>高架环游：鹈鹕鬼火 3D</title>
   </head>
-  <body class="title-active">
+  <body class="title-active safety-pending">
     <!-- Shared cut-paper silhouettes. All paint and lettering stay in this document. -->
     <svg class="ink-plates" width="0" height="0" aria-hidden="true" focusable="false">
       <defs>
@@ -49,8 +51,30 @@
           <path d="M2 1H88L86 6 89 11 87 15 89 20 83 27H1L4 21 1 16 4 11 1 7Z" fill="#fff0c4" stroke="#a28352"/>
           <path d="M83 27 80 19 89 20Z" fill="#e4ca90" stroke="#a28352"/>
         </symbol>
+        <symbol id="road-helmet" viewBox="0 0 180 130">
+          <g stroke="var(--ink)" stroke-linecap="round" stroke-linejoin="round" stroke-width="5">
+            <path fill="none" d="m16 62 19-3M4 79l24-4M19 93l11-2m113-65 11-14m-2 23 16-5"/>
+            <path fill="var(--paper)" d="M42 100C18 65 44 16 88 12c36-3 57 13 65 42l-8 27 14 12-5 16-75 9Z"/>
+            <path fill="var(--jade)" d="M42 100C18 65 44 16 88 12c-31 16-33 54-11 78l54 5 21-6 7 4-5 16-75 9Z"/>
+            <path fill="var(--ink)" d="m82 61 73-12 5 11-12 20-47 2Z"/>
+            <path stroke="var(--paper)" stroke-width="4" d="m117 70 10-10m0 11 5-5"/>
+            <circle fill="var(--yellow)" cx="82" cy="65" r="11"/>
+            <path stroke-width="3" d="m79 67 6-4m47 39 13-2"/>
+            <path fill="var(--yellow)" stroke-width="3" d="m92 31 27-13-8 12 11-1-27 18 6-14Z"/>
+          </g>
+        </symbol>
       </defs>
     </svg>
+    <dialog id="safetyScreen" aria-labelledby="safetyTitle" aria-describedby="safetyNote">
+      <div class="safety-print">
+        <svg class="helmet-decal" aria-hidden="true"><use href="#road-helmet"/></svg>
+        <p class="road-tag">出发前 · 安全提示</p>
+        <h2 id="safetyTitle">道路千万条，安全第一条</h2>
+        <p id="safetyNote">本游戏内容纯属虚构，请勿<span style="white-space: nowrap">在现实中</span>模仿超速或危险驾驶动作。<br>请遵守交通法规，骑行时戴好头盔。</p>
+        <button type="button" id="acceptSafety" disabled autofocus>正在准备…</button>
+        <div id="fault" role="alert" hidden></div>
+      </div>
+    </dialog>
     <canvas id="observatory" aria-label="四车道高架巡航"></canvas>
     <div id="impactFlash" aria-hidden="true"></div>
     <div class="race-alerts">
@@ -70,7 +94,7 @@
       <div id="rewardToast" role="status" hidden>成就达成 · 劳斯鸡<br><small>涂装工坊已解锁街头套装</small></div>
     </div>
 
-    <section id="startScreen" aria-labelledby="gameTitle">
+    <section id="startScreen" hidden inert aria-labelledby="gameTitle">
       <div class="title-stack">
         <div class="title-art">
           <h1 id="gameTitle">
@@ -106,7 +130,7 @@
             </button>
             <button type="button" data-mode="challenge" aria-pressed="false">
               <svg aria-hidden="true"><use href="#bolt-mark"/></svg>
-              挑战模式<small>一命冲榜 · 撞车结算</small>
+              挑战模式<small>挑战自己 · 撞车结算</small>
               <svg aria-hidden="true"><use href="#bolt-mark"/></svg>
             </button>
           </div>
@@ -215,21 +239,19 @@
     </aside>
 
     <div id="touchControls" class="touch-controls" aria-label="移动端触控驾驶">
-      <div class="steer-pad">
-        <button id="touchLeft" type="button" class="touch-btn steer-btn" aria-label="向左切道">
-          <b>◀</b><span>左切</span>
-        </button>
-        <button id="touchRight" type="button" class="touch-btn steer-btn" aria-label="向右切道">
-          <b>▶</b><span>右切</span>
-        </button>
+      <div id="touchSteerPad" role="group" aria-label="左右滑动切换车道">
+        <span class="swipe-hint" aria-hidden="true">
+          <b id="swipeLeft">‹‹</b>滑动变道<b id="swipeRight">››</b>
+        </span>
+        <span id="swipeDot" aria-hidden="true" hidden></span>
       </div>
-      <button id="touchOverload" type="button" class="touch-btn" disabled>
-        <svg viewBox="0 0 28 30" aria-hidden="true"><path d="M14 1Q23 7 19 15L25 9Q30 26 15 29Q-2 27 4 12L8 17Q7 9 14 1Z"/><path d="M15 15Q25 27 14 27Q7 25 11 19L13 22Z"/></svg>
-        <span>超载</span>
-      </button>
-      <div class="pedal-pad">
+      <div class="hand-pad" role="group" aria-label="右手操作">
         <button id="touchBrake" type="button" class="touch-btn brake-btn" aria-label="刹车">
           <b>▼</b><span>刹车</span>
+        </button>
+        <button id="touchOverload" type="button" class="touch-btn" disabled>
+          <svg viewBox="0 0 28 30" aria-hidden="true"><path d="M14 1Q23 7 19 15L25 9Q30 26 15 29Q-2 27 4 12L8 17Q7 9 14 1Z"/><path d="M15 15Q25 27 14 27Q7 25 11 19L13 22Z"/></svg>
+          <span>超载</span>
         </button>
         <button id="touchThrottle" type="button" class="touch-btn throttle-btn" aria-label="油门加速">
           <b>▲</b><span>油门</span>
@@ -248,6 +270,17 @@
       <div class="shot"><span id="cameraLabel"></span><b id="shotNumber">01</b> / 04</div>
     </footer>
 
+    <dialog id="runsModal" class="atlas-panel" aria-labelledby="runsTitle">
+      <div class="atlas-heading">
+        <div><small>PERSONAL BEST / 05</small><h2 id="runsTitle">个人高分</h2></div>
+        <button type="button" id="closeRuns" class="atlas-resume" autofocus>返回 <kbd>ESC</kbd></button>
+      </div>
+      <p class="runs-caption">挑战模式 · 只记录自己得分最高的 5 局</p>
+      <ol id="runList" aria-label="个人挑战成绩"></ol>
+      <p id="runsEmpty">还没有成绩，完成一局挑战试试吧！</p>
+      <p id="saveStatus" role="status">保存在此浏览器</p>
+    </dialog>
+
     <dialog id="guideModal" class="atlas-panel" aria-labelledby="guideTitle">
       <svg class="splash" aria-hidden="true"><use href="#spray"/></svg>
       <div class="atlas-heading">
@@ -258,7 +291,7 @@
         <section>
           <h3><i>01</i>键鼠与触控</h3>
           <p><b data-keys="left right" data-alts></b> 切道，<b data-keys="throttle brake" data-alts></b> 调速。<b data-keys="camera"></b> 切换 4 种视角，拖动画面微调。<b>1–6</b> 天气，<b data-keys="fullscreen"></b> 全屏，<b data-keys="pause"></b> 暂停，<b>ESC</b> 菜单。</p>
-          <p><b>按住切道键可丝滑连续变道</b>。手机横屏：左手切道，右手油门或刹车。</p>
+          <p><b>按住切道键可丝滑连续变道</b>。手机左拇指在左侧左右滑动变道，滑动后按住可连续变道。右拇指操作右下角的油门、油门左侧的刹车和上方的超载。</p>
         </section>
         <section>
           <h3><i>02</i>满速【极限避让】积攒过载</h3>
@@ -288,32 +321,70 @@
       </div>
     </dialog>
 
-    <dialog id="pauseModal" class="atlas-panel" aria-labelledby="pauseTitle">
-      <svg class="splash" aria-hidden="true"><use href="#spray"/></svg>
-      <div class="atlas-heading">
-        <div><small>HIGHWAY ATLAS</small><h2 id="pauseTitle">暂停 · 系统设置</h2></div>
-        <button id="resume" class="atlas-resume" type="button" autofocus><span id="resumeLabel">继续游戏</span> <kbd>ESC</kbd></button>
+    <dialog id="pauseModal" class="road-book" aria-labelledby="pauseTitle" data-page="home">
+      <div class="book-heading">
+        <div>
+          <span class="road-tag" aria-hidden="true">HIGHWAY / 03</span>
+          <h2 id="pauseTitle">游戏暂停</h2>
+        </div>
+        <div class="book-sticker" aria-hidden="true">
+          <svg><use href="#spray"/></svg>
+          <svg class="helmet-decal"><use href="#road-helmet"/></svg>
+        </div>
+        <button id="resume" type="button" autofocus><span id="resumeLabel">继续游戏</span><kbd>ESC</kbd></button>
+        <button id="pauseBack" type="button" hidden>返回 <kbd>ESC</kbd></button>
       </div>
-      <fieldset class="atlas-modes">
-        <legend>驾驶模式</legend>
-        <button type="button" data-mode="casual">休闲<small>自由过载 · 不计分</small></button>
-        <button type="button" data-mode="challenge">挑战<small>一命冲榜 · 撞车即结算</small></button>
-      </fieldset>
-      <fieldset class="atlas-cameras">
-        <legend>驾驶视角</legend>
-        <button type="button" data-camera="0">追尾纵深</button>
-        <button type="button" data-camera="1">电影侧后方</button>
-        <button type="button" data-camera="2">低机位狂飙</button>
-        <button type="button" data-camera="3">第一人称</button>
-      </fieldset>
-      <fieldset class="atlas-weather" id="pauseWeather"><legend>实时天气</legend></fieldset>
-      <fieldset class="atlas-switches">
-        <legend>声音与显示</legend>
+      <div id="pauseHome" class="book-page">
+        <button id="openDriveSettings" class="book-entry" type="button" aria-controls="driveSettings">
+          <svg viewBox="0 0 36 36" aria-hidden="true">
+            <path d="M3 26a16 16 0 1 1 30 0Z" fill="var(--jade)"/>
+            <path d="m7 17 3 1m8-10v4m10 4-2 1M16 25l9-11"/><circle cx="17" cy="24" r="3" fill="var(--yellow)"/>
+          </svg>
+          <span>驾驶与环境<small id="driveSummary"></small></span>
+        </button>
+        <button id="openSystemSettings" class="book-entry" type="button" aria-controls="systemSettings">
+          <svg viewBox="0 0 36 36" aria-hidden="true">
+            <path d="M5 10h26M5 25h26"/><circle cx="13" cy="10" r="5" fill="var(--yellow)"/>
+            <circle cx="24" cy="25" r="5" fill="var(--paper)"/>
+          </svg>
+          <span>系统设置<small id="systemSummary"></small></span>
+        </button>
+        <button id="openGarage" class="book-entry" type="button" aria-haspopup="dialog" aria-controls="garageModal">
+          <svg aria-hidden="true"><use href="#paint-can"/></svg>
+          <span>涂装工坊<small id="garageSummary">翡翠鬼火 · 翡翠护镜</small></span>
+        </button>
+        <div class="book-links">
+          <button id="openRuns" type="button" aria-haspopup="dialog" aria-controls="runsModal">个人高分</button>
+          <button id="pauseRestart" type="button" hidden disabled>重新出发</button>
+          <a href="./classic-2d.html">切换到 2D</a>
+        </div>
+      </div>
+      <div id="driveSettings" class="book-page" hidden>
+        <div class="drive-line" role="group" aria-labelledby="modeHeading">
+          <h3 id="modeHeading">驾驶模式</h3>
+          <div class="drive-choices mode-choices">
+            <button type="button" data-mode="casual">休闲<small>自由过载 · 不计分</small></button>
+            <button type="button" data-mode="challenge">挑战<small>挑战自己 · 撞车即结算</small></button>
+          </div>
+        </div>
+        <div class="drive-line" role="group" aria-labelledby="cameraHeading">
+          <h3 id="cameraHeading">驾驶视角</h3>
+          <div class="drive-choices camera-choices">
+            <button type="button" data-camera="0">追尾纵深</button>
+            <button type="button" data-camera="1">电影侧后方</button>
+            <button type="button" data-camera="2">低机位狂飙</button>
+            <button type="button" data-camera="3">第一人称</button>
+          </div>
+        </div>
+        <div class="drive-line" role="group" aria-labelledby="weatherHeading">
+          <h3 id="weatherHeading">实时天气</h3>
+          <div class="drive-choices" id="pauseWeather"></div>
+        </div>
+      </div>
+      <div id="systemSettings" class="book-page" hidden>
         <button id="pauseMute" type="button">全局音效</button>
         <button id="pauseRadio" type="button">都市电台</button>
         <button id="pauseFullscreen" type="button">全屏显示</button>
-      </fieldset>
-      <div class="atlas-actions">
         <button id="openKeybinds" type="button" aria-haspopup="dialog" aria-controls="keybindModal">
           <svg viewBox="0 0 32 22" aria-hidden="true">
             <rect x="1.5" y="1.5" width="29" height="19" rx="3" fill="var(--paper)"/>
@@ -321,12 +392,6 @@
           </svg>
           按键设置 <small>换绑键位</small>
         </button>
-        <button id="openGarage" type="button" aria-haspopup="dialog" aria-controls="garageModal">
-          <svg aria-hidden="true"><use href="#paint-can"/></svg>
-          涂装工坊 <small id="garageSummary">翡翠鬼火 · 翡翠护镜</small>
-        </button>
-        <button id="pauseRestart" type="button">重新出发</button>
-        <a href="./classic-2d.html">切换到 2D</a>
       </div>
     </dialog>
 
@@ -489,14 +554,14 @@
 
         <div class="settle-actions">
           <button id="settleRestart" class="settle-primary" type="button">重新开始 <kbd data-keys="restart"></kbd></button>
+          <button id="settleRuns" class="settle-secondary" type="button" aria-haspopup="dialog" aria-controls="runsModal">个人高分</button>
           <button id="settleCasual" class="settle-secondary" type="button">切换休闲</button>
         </div>
         <p class="settle-hint" id="settleReward" hidden>成就达成 · 劳斯鸡！前往涂装工坊装备街头套装</p>
-        <p class="settle-hint" id="settleRestart">挑战模式不可复活 · 按 <kbd data-keys="restart"></kbd> 键立即重开</p>
+        <p class="settle-hint" id="settleRestartHint">挑战模式不可复活 · 按 <kbd data-keys="restart"></kbd> 键立即重开</p>
       </div>
     </div>
 
-    <div id="fault" role="alert" hidden></div>
     <script type="module" src="./src/main.js"></script>
   </body>
 </html>

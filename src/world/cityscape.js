@@ -1,5 +1,7 @@
 import * as T from 'three';
-import { BRIDGE_PERIOD,CHUNK_LENGTH,sampleTrack } from './trackMath.js';
+import { cityPrintUV } from '../graphics/textures.js';
+import { ROUTE_PERIOD,CHUNK_LENGTH,BRIDGE,TUNNEL,RAMP,QUAYSIDE,
+  sampleTrack,sampleLowerCrossing,sampleUpperDeck,UPPER_END } from './trackMath.js';
 import { createPainterlyBuildingMRTMaterial,createBillboardMRTMaterial,
   createCityBaseMRTMaterial,createObstructionLights } from '../graphics/mrtMaterials.js';
 
@@ -16,7 +18,7 @@ function randomStream(id){
 }
 
 // Chunk-local indexed buffers. Buildings share a draw even when their glazing, lights
-// and haze differ. A panel adds just one more batch per distinct print in this chunk.
+// and haze differ. All murals in a chunk share one atlas draw.
 class Batch{
   position=[];normal=[];uv=[];meta=[];phase=[];indices=[];
   quad(a,b,c,d,uv,meta,n0,n1){
@@ -53,30 +55,34 @@ class Batch{
 }
 
 function streetMap(start){
-  const road=[],crossings=[],bays=[],frame={};
-  for(let s=start-100;s<=start+CITY_CHUNK+100;s+=2){
+  const road=[],crossings=[],bays=[],arms=[],frame={};
+  for(let s=start-160;s<=start+CITY_CHUNK+160;s+=2){
     const {pos,zone}=sampleTrack(s,frame);
-    // Include BOTH end stations of a bridge, even though the theme is half-open.
-    const bay=zone==='cableBridge'||mod(s,BRIDGE_PERIOD)===200;
-    road.push({x:pos.x,z:pos.z,radius:bay?56:20.2});
+    // Each protected envelope includes both end stations, even at a theme change.
+    const phase=mod(s,ROUTE_PERIOD);
+    const radius=zone==='cableBridge'||phase===BRIDGE.end?56:zone==='bayTunnel'||phase===TUNNEL.end?26:
+      zone==='spiralRamp'||phase===RAMP.end?44:20.2;
+    road.push({x:pos.x,z:pos.z,radius});
   }
   // The shader's river follows a chord, not the curved road centreline. Include
   // the wave excursions at both ends and a dry margin along the banks.
-  const firstBay=Math.floor(start/BRIDGE_PERIOD);
+  const firstBay=Math.floor(start/ROUTE_PERIOD);
   for(let i=firstBay-1;i<=firstBay+1;i++){
-    const a=sampleTrack(i*BRIDGE_PERIOD+40).pos,b=sampleTrack(i*BRIDGE_PERIOD+200,frame).pos;
+    const cycle=i*ROUTE_PERIOD;
+    const a=sampleTrack(cycle+BRIDGE.start).pos,b=sampleTrack(cycle+BRIDGE.end,frame).pos;
     const length=Math.hypot(b.x-a.x,b.z-a.z);
-    bays.push({x:(a.x+b.x)*.5,z:(a.z+b.z)*.5,nx:(b.x-a.x)/length,nz:(b.z-a.z)/length,half:length*.5+10});
-  }
-  // The lower expressway runs obliquely from pier 2 of each four-piece group.
-  const period=4*CHUNK_LENGTH;
-  for(let i=Math.floor(start/period)-2;i<=Math.floor(start/period)+2;i++){
-    const f=sampleTrack(i*period+2*CHUNK_LENGTH+17,frame);
-    const p=f.pos.addScaledVector(f.up,-16),across=f.right.addScaledVector(f.tangent,.34);
-    across.y=0;across.normalize();
+    bays.push({x:(a.x+b.x)*.5,z:(a.z+b.z)*.5,nx:(b.x-a.x)/length,nz:(b.z-a.z)/length,half:length*.5+17});
+    const {pos:p,across}=sampleLowerCrossing(cycle,frame);
     crossings.push({x:p.x,z:p.z,nx:across.z,nz:-across.x});
+    const mid=cycle+RAMP.center;
+    if(Math.abs(mid-start-CITY_CHUNK/2)<540){
+      for(const side of [-1,1])for(let t=80;t<=UPPER_END;t+=4){
+        const {pos}=sampleUpperDeck(mid,side*t,frame);
+        arms.push({x:pos.x,z:pos.z});
+      }
+    }
   }
-  return {road,crossings,bays,frame};
+  return {road,crossings,bays,arms,frame};
 }
 
 function plot(streets,s,side,offset,layer,w,d){
@@ -102,11 +108,16 @@ function plot(streets,s,side,offset,layer,w,d){
     const dx=x-p.x,dz=z-p.z;
     const a=Math.abs(rx*p.nx+rz*p.nz),b=Math.abs(rx*p.nz-rz*p.nx);
     if(Math.abs(dx*p.nx+dz*p.nz)<p.half+halfW*a+halfD*b &&
-       Math.abs(dx*p.nz-dz*p.nx)<51+halfW*b+halfD*a)return null;
+       Math.abs(dx*p.nz-dz*p.nx)<59+halfW*b+halfD*a)return null;
   }
   for(const p of streets.crossings){
     const span=halfW*Math.abs(rx*p.nx+rz*p.nz)+halfD*Math.abs(rx*p.nz-rz*p.nx);
     if(Math.abs((x-p.x)*p.nx+(z-p.z)*p.nz)<span+5.7)return null;
+  }
+  // A swept 7.45 m half-deck plus 2 m between samples and a margin for piers.
+  for(const p of streets.arms){
+    const dx=p.x-x,dz=p.z-z;
+    if(Math.abs(dx*rx+dz*rz)<halfW+10 && Math.abs(dz*rx-dx*rz)<halfD+10)return null;
   }
   return {x,z,rx,rz,deck:pos.y,side};
 }
@@ -116,7 +127,8 @@ function construct(batch,base,lot,kind,layer,w,d,h,print,rng){
   const {rx,rz,deck,side}=lot,x0=lot.x-base.x,z0=lot.z-base.z;
   const bottom=layer===0?deck-11:layer===1?-24:GROUND;
   const roof=bottom+h,seed=rng()*350,tint=rng(),building=batch('building');
-  const meta=[tint,OFFICE,seed,[.018,.052,.16,.44,.045][layer]];
+  // Integer part: neighbourhood palette. Fraction: pigment of this building.
+  const meta=[(lot.district??0)+tint*.999,OFFICE,seed,[.018,.052,.16,.44,.045][layer]];
   // +X points out of the road, +Z is the sign's reading direction on either bank.
   const point=(x,y,z)=>[x0+x*rx-z*rz,y,z0+x*rz+z*rx];
   const beacon=(x,y,z)=>batch('light').flare(point(x,y,z),seed);
@@ -167,12 +179,77 @@ function construct(batch,base,lot,kind,layer,w,d,h,print,rng){
       last=ring;
     }
   }
-  if(bottom>GROUND)box(0,GROUND,0,w*.89,bottom-GROUND,d*.89);
+  if(bottom>GROUND&&kind!=='quay')box(0,GROUND,0,w*.89,bottom-GROUND,d*.89);
   switch(kind){
+    case 'frame':{
+      // The opening runs across the lot, so the river is visible through it from the road.
+      const podium=h*.21,link=bottom+h*.68;
+      box(0,bottom,0,w,podium,d,OFFICE);
+      for(const end of [-1,1]){
+        const z=end*d*.365;
+        box(0,bottom+podium,z,w*.82,h-podium,d*.27,CRYSTAL);
+        box(-.37*w,bottom+podium,z-end*d*.131,.65,h-podium,.46,ICE);
+        box(.14*w,roof,z,w*.4,end<0?2:5,d*.14);
+      }
+      box(0,link,0,w*.59,4.5,d*.47,OFFICE);
+      box(0,link-.65,0,w*.63,.65,d*.49,AMBER);
+      box(0,roof-7,0,w*.9,7,d+.3,OFFICE);
+      box(0,roof-1.45,0,w*.91,.71,d+.46,ICE);
+      box(.14*w,roof+5,d*.365,.35,11,.35);beacon(.14*w,roof+16.2,d*.365);
+      break;
+    }
+    case 'steps':{
+      for(let k=0;k<4;k++){
+        const z=(k-1.5)*d*.25,top=h*(1-k*.105);
+        box(0,bottom,z,w*(.76+.075*k),top,d*.25,OFFICE);
+        box(0,bottom+top-.88,z,w*(.79+.075*k),.9,d*.25,k%2?ICE:AMBER);
+      }
+      for(const end of [-1,1]){
+        const x=end*w*.19,length=end>0?14:8;
+        box(x,roof,-.375*d,1.12,2.9,1.12);
+        box(x,roof+2.9,-.375*d,.32,length,.32);beacon(x,roof+length+3.1,-.375*d);
+      }
+      break;
+    }
+    case 'quay':{
+      // Chamfer towards approaching traffic. Everything including the fascia stays
+      // inside plot()'s reserved rectangle. The left bank reverses the corner order.
+      const rim=deck+5.3;
+      const path=[[0,-.5],[-.5,-.5],[-.5,-.32],[.38,.5],[.5,.5],[.5,-.5]];
+      if(side<0)path.push(...path.splice(1).reverse());
+      const ring=y=>path.map(([a,b])=>point(a*w,y,side*b*d));
+      const lo=ring(GROUND),hi=ring(rim);
+      meta[1]=STEEL;
+      for(let j=0;j<6;j++){
+        const k=(j+1)%6;
+        building.quad(lo[j],lo[k],hi[k],hi[j],square,meta);
+      }
+      building.quad(hi[0],hi[1],hi[2],hi[3],square,meta);
+      building.quad(hi[3],hi[4],hi[5],hi[0],square,meta);
+      box(.226*w,rim,-side*.235*d,w*.46,roof-rim,d*.44,HOME);
+      box(.226*w,roof,-side*.235*d,w*.49,.44,d*.47);
+      box(.26*w,roof+.44,-side*.26*d,w*.22,1.4,d*.27);
+      const span=Math.hypot(.88*w,.82*d),yaw=side*Math.atan2(.88*w,.82*d);
+      const cx=-.06*w,cz=.09*d*side;
+      box(cx,rim-.52,cz,.72,.55,span+.1,ICE,0,false,yaw);
+      box(cx,rim-1.15,cz,.65,.63,span,CRYSTAL,0,false,yaw);
+      const width=span-.48,height=width*.5;
+      const y=lot.quayside?deck-10.8:rim-1.63-height;
+      panel(cx,cz,y,width,yaw);
+      break;
+    }
     case 'terrace':{
       box(0,bottom,0,w,h*.61,d,HOME);
       box(.11*w,bottom+h*.61,0,w*.68,h*.39,d*.8,OFFICE);
       box(-.36*w,bottom+h*.61,0,w*.16,.8,d*.69,GARDEN);
+      if(seed%3<1.4){
+        // Water tank, raised shoulder, two steel hoops and a short aerial.
+        const r=Math.min(w,d)*.146;
+        lathe([[roof,r*.69],[roof+.66,r*.69,STEEL],[roof+.97,r,AMBER],
+          [roof+2.94,r,STEEL],[roof+3.14,r,ICE],[roof+3.65,r*.28,STEEL]]);
+        box(.37*w,roof,-.29*d,.17,6,.17);
+        box(.37*w,roof+5,-.29*d,1.64,.12,.12);
+      }
       break;
     }
     case 'horizon':{
@@ -268,24 +345,23 @@ function construct(batch,base,lot,kind,layer,w,d,h,print,rng){
       break;
     }
   }
-  if(print==null)return;
-  const tall=print>=4,width=tall?Math.min(6.8,d*.37):Math.min(13.6,d*.86);
-  const height=width*(tall?2:.5),yaw=tall?0:side*.43;
-  const x=tall?-w*.5-.72:-w*.105,z=tall?side*d*.14:0;
-  const y=tall?Math.min(deck-1,roof-height-.65):roof+1.8;
-  const c=Math.cos(yaw),s=Math.sin(yaw),reach=w*.32+.9;
-  for(const j of [-1,1]){
-    if(tall)box(x+reach*.5,y+height*(.5+j*.36),z,reach,.21,width*.78);
-    else box(x+j*width*.31*s,roof-.23*h,z+j*width*.31*c,.27,.23*h+1.96,.27);
+  function panel(x,z,y,width,yaw){
+    const c=Math.cos(yaw),s=Math.sin(yaw),height=width*.5;
+    box(x,y-.15,z,.38,height+.3,width+.27,STEEL,0,false,yaw);
+    const corner=(a,b)=>point(x-.225*c+width*a*s,y+b*height,z+.225*s+width*a*c);
+    batch('panel').quad(corner(-.5,0),corner(.5,0),corner(.5,1),corner(-.5,1),cityPrintUV[print]);
   }
-  box(x,y-.18,z,.32,height+.36,width+.36,STEEL,0,false,yaw);
-  const corner=(a,b)=>point(x-.18*c+width*a*s,y+b*height,z+.18*s+width*a*c);
-  batch(print).quad(corner(-.5,0),corner(.5,0),corner(.5,1),corner(-.5,1),square);
+  if(print==null||kind==='quay')return;
+  const width=Math.min(14,d*.86),yaw=side*.52,x=-w*.10;
+  for(const j of [-1,1]){
+    box(x+j*width*.31*Math.sin(yaw),roof-.23*h,j*width*.31*Math.cos(yaw),.27,.23*h+1.66,.27);
+  }
+  panel(x,0,roof+1.6,width,yaw);
 }
 
-const skyline=['setback','crown','twins','round','residential'];
+const skyline=['setback','crown','twins','round','residential','frame','steps'];
 function build(id,materials,origin){
-  const start=id*CITY_CHUNK,rng=randomStream(id),streets=streetMap(start);
+  const start=id*CITY_CHUNK,streets=streetMap(start);
   const base=sampleTrack(start).pos,root=new T.Group(),fx=new T.Group(),batches=new Map();
   base.y=0;root.position.copy(base).sub(origin);fx.position.copy(root.position);
   root.name=`City ${id}`;fx.name=`City FX ${id}`;
@@ -293,33 +369,36 @@ function build(id,materials,origin){
     if(!batches.has(key))batches.set(key,new Batch());
     return batches.get(key);
   }
-  const landmark=mod(id,5)===1?-1:mod(id,5)===4?1:0;
+  // Lot streams are independent: rejecting a corner plot cannot reshuffle the skyline.
+  const district=mod(Math.floor(id/2),4);
+  const frontage=[];
   for(const side of [-1,1]){
     for(let layer=0;layer<3;layer++){
       const near=layer===0,far=layer===2;
-      let spire=far&&landmark===side;
       for(let j=0;j<2;j++){
-        const s=start+20+j*40;
-        const kind=spire?'spire':near?(rng()<.7?'museum':'residential'):
-          skyline[Math.floor(rng()*(far?4:5))];
-        const w=near?10+rng()*3:kind==='twins'?19+rng()*3:kind==='residential'?11+rng()*3:
+        const slot=id*4+j*2+(side>0?1:0),rng=randomStream(slot*3+layer);
+        const s=start+(j+.5)*CHUNK_LENGTH,quayside=near&&mod(s,ROUTE_PERIOD)===QUAYSIDE&&side===1;
+        const quay=near&&(quayside||mod(slot,3)!==district%3);
+        const hero=far&&mod(id+side,5)===0&&j===1;
+        const kind=quay?'quay':near?(rng()<.55?'museum':'residential'):
+          hero?(mod(id,2)?'frame':'spire'):skyline[Math.floor(rng()*skyline.length)];
+        const w=quay?13.6:near?10+rng()*3:kind==='twins'?19+rng()*3:kind==='residential'?11+rng()*3:
           far?17+rng()*6:13+rng()*5;
-        const d=near?15+rng()*7:kind==='twins'?11+rng()*3:14+rng()*6;
-        const h=spire?95+40*rng():near?16+22*rng():far?65+80*rng():42+63*rng();
-        const offset=near?26+6*rng():far?94+30*rng():48+17*rng();
-        const shift=(far?2:5)*(rng()-.5)*2;
+        const d=quay?15:near?15+rng()*5:kind==='twins'?11+rng()*3:kind==='frame'?21+rng()*4:14+rng()*6;
+        const h=hero?136+47*rng():near?20+14*rng():far?65+80*rng():42+63*rng();
+        // Keep the middle row's padded inner edge beyond the quay (32 m + 7.8 m).
+        const offset=near?26+4*rng():far?94+30*rng():Math.max(41+w*.5,48+17*rng());
+        const shift=quayside?-1:(far?2:4)*(rng()-.5)*2;
         const lot=plot(streets,s+shift,side,offset,layer,w,d)||
-          plot(streets,s-Math.sign(shift)*(far?3:6),side,offset,layer,w,d);
-        if(!lot)continue;
-        spire=false;
-        // Stagger the low gallery fronts and preserve a few long sight lines.
-        if((near&&rng()<.15)||(!near&&!far&&rng()<.13))continue;
+          plot(streets,s-Math.sign(shift)*(far?3:5),side,offset,layer,w,d);
+        if(!lot||(!quay&&!far&&rng()<.14))continue;
+        frontage.push({lot,w,d});
+        lot.quayside=quayside;
+        lot.district=mod(district+(side<0?1:0),4);
         let print=null;
-        if(near&&rng()<.76){
-          print=kind==='museum'&&rng()<.69?Math.floor(4*rng()):4+Math.floor(4*rng());
-        }else if(layer===1&&kind!=='round'&&kind!=='twins'&&rng()<.43){
-          print=4+Math.floor(4*rng());
-        }
+        // Keep the low waterfront mural on the same approach as the crossing.
+        if(quay)print=quayside?mod(Math.floor(s/ROUTE_PERIOD),6):mod(slot+Math.floor(id/7),6);
+        else if(near||layer===1&&kind==='residential'&&rng()<.45)print=6+mod(slot*3+layer*2+id,8);
         construct(batch,base,lot,kind,layer,w,d,h,print,rng);
       }
     }
@@ -331,15 +410,30 @@ function build(id,materials,origin){
       const offset=j?77+fill()*4:30+fill()*9;
       const w=9+fill()*3,d=8+fill()*3;
       const lot=plot(streets,start+40,side,offset,j?2:4,w,d);
-      if(lot)construct(batch,base,lot,'terrace',4,w,d,12+fill()*13,null,fill);
+      if(!lot)continue;
+      // An infill sits midway between the two rows of this block. Reject it if
+      // either neighbour projects onto its footprint, including ledges and signs.
+      const crowded=frontage.some(({lot:p,w:pw,d:pd})=>{
+        const dx=p.x-lot.x,dz=p.z-lot.z;
+        const a=Math.abs(lot.rx*p.rx+lot.rz*p.rz),b=Math.abs(lot.rx*p.rz-lot.rz*p.rx);
+        return Math.abs(dx*lot.rx+dz*lot.rz)<w*.5+1+a*(pw*.5+1)+b*(pd*.5+.8)&&
+          Math.abs(dz*lot.rx-dx*lot.rz)<d*.5+.8+b*(pw*.5+1)+a*(pd*.5+.8);
+      });
+      if(crowded)continue;
+      lot.district=mod(district+(side<0?1:0),4);
+      construct(batch,base,lot,'terrace',4,w,d,12+fill()*13,null,fill);
     }
     // Alternate radii even across chunk boundaries to leave sky between silhouettes.
     for(let j=0;j<3;j++){
-      const offset=(mod(id+j,2)?202:148)+33*fill();
+      const outer=mod(id+j,2)!==0;
+      const offset=(outer?202:151)+18*fill();
       const s=start+(j+.5)*CITY_CHUNK/3;
-      const w=15+fill()*8,d=13+fill()*6,h=51+fill()*51;
-      const lot=plot(streets,s,side,offset,3,w,d)||plot(streets,s,side,offset<190?215:164,3,w,d);
-      if(lot)construct(batch,base,lot,'horizon',3,w,d,h,null,fill);
+      // Inside bends compress along-road spacing most in the outer row.
+      const w=15+fill()*8,d=13+fill()*(outer?4:6),h=51+fill()*51;
+      const lot=plot(streets,s,side,offset,3,w,d);
+      if(!lot)continue;
+      lot.district=mod(district+(side<0?1:0),4);
+      construct(batch,base,lot,'horizon',3,w,d,h,null,fill);
     }
   }
   for(const [key,b] of batches){
@@ -359,7 +453,7 @@ function release(chunk){
 export function createCityscapeSystem(scene,fxScene,u,cityTextures){
   const ring=new Array(SLOTS),origin=u.uOriginOffset.value;
   const materials={building:createPainterlyBuildingMRTMaterial(u),light:createObstructionLights(u)};
-  cityTextures.billboards.forEach((map,i)=>{materials[i]=createBillboardMRTMaterial(u,map);});
+  materials.panel=createBillboardMRTMaterial(u,cityTextures.billboards[0]);
   const bays=Array.from({length:3},()=>new T.Vector4());
   const ground=new T.Mesh(new T.PlaneGeometry(2100,2100).rotateX(-Math.PI/2),createCityBaseMRTMaterial(u,bays));
   ground.name='Yunjiang • Water & streets';scene.add(ground);
@@ -368,12 +462,12 @@ export function createCityscapeSystem(scene,fxScene,u,cityTextures){
   function update(s,pos){
     ground.position.set(pos.x,GROUND-origin.y,pos.z);
     // Use actual track endpoints, not -world.z as a surrogate for arc length.
-    const current=Math.round((s-120)/BRIDGE_PERIOD);
+    const current=Math.round((s-BRIDGE.center)/ROUTE_PERIOD);
     if(bridge!==current){
       bridge=current;
       for(let i=0;i<bays.length;i++){
-        const start=(bridge+i-1)*BRIDGE_PERIOD;
-        sampleTrack(start+40,a);sampleTrack(start+200,b);
+        const start=(bridge+i-1)*ROUTE_PERIOD;
+        sampleTrack(start+BRIDGE.start,a);sampleTrack(start+BRIDGE.end,b);
         bays[i].set(a.pos.x,a.pos.z,b.pos.x,b.pos.z);
       }
     }
