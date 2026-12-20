@@ -419,7 +419,7 @@ footer {
   background-color: var(--orange); padding: 10px 16px; font-size: 16px; gap: 10px; --lift: 4px;
 }
 .atlas-resume::before { content: ''; border: 6px solid transparent; border-left: 9px solid; border-right: none }
-#closeRuns::before, #closeGuide::before, #closeKeybinds::before, #closeGarage::before, .title-active #resume::before { border-left: none; border-right: 9px solid }
+#closeRuns::before, #closeGuide::before, #closeKeybinds::before, #closeGarage::before, #closeRadio::before, .title-active #resume::before { border-left: none; border-right: 9px solid }
 .atlas-panel fieldset, .atlas-actions, .guide-grid, .settle-actions {
   display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px;
   border: 0; min-width: 0; margin: 15px 0 0; padding: 0;
@@ -452,8 +452,8 @@ footer {
 #openKeybinds small { font-size: 11px; padding: 3px 5px; background: var(--ink); color: var(--yellow); rotate: -3deg }
 
 /* Keep native dialog focus restoration without stacking two sheets of ink. */
-#pauseModal:has(~ :is(#keybindModal,#garageModal)[open]) { opacity: 0; animation: none }
-#pauseModal:has(~ :is(#keybindModal,#garageModal)[open])::backdrop { background: transparent }
+#pauseModal:has(~ :is(#keybindModal,#garageModal,#radioModal)[open]) { opacity: 0; animation: none }
+#pauseModal:has(~ :is(#keybindModal,#garageModal,#radioModal)[open])::backdrop { background: transparent }
 #keybindModal { width: 644px; --stripe: repeating-linear-gradient(-45deg,var(--ink) 0 9px,var(--jade) 9px 18px) }
 #keybindStatus {
   margin: 15px 0; padding: 8px; border: 2px solid; border-radius: 4px;
@@ -1045,6 +1045,111 @@ footer {
     #lanes { margin-top: 3px }
     #lanes i { height: 6px }
   }
+}
+
+/* FM 97.4 — compact dash controls and the full record deck. */
+#radioMiniBar {
+  grid-column: 1/-1; min-width: 0; margin-block: 10px 7px; padding: 5px 6px 6px;
+  border-radius: 5px; background: var(--ink); color: var(--paper); font-size: 12px;
+}
+.radio-mini-readout, .radio-timeline { display: flex; align-items: center; gap: 10px }
+.radio-mini-readout { justify-content: space-between; padding: 0 3px 4px; color: var(--jade) }
+#radioMiniTitle, #radioPlaylist button span {
+  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.radio-spectrum { display: flex; gap: 3px; height: 30px; color: var(--jade) }
+.radio-spectrum i { flex: 1; background: currentColor; transform: scaleY(0); transform-origin: bottom }
+.radio-mini-readout .radio-spectrum { flex: 0 0 42px; height: 15px; color: var(--yellow) }
+.radio-mini-controls { display: grid; grid-template-columns: repeat(3,36px) 1fr; gap: 5px }
+.radio-mini-controls button { padding: 2px; min-height: 28px; border: none; font-size: 15px }
+.radio-mini-controls button:focus-visible { outline-color: var(--jade); outline-offset: 0 }
+#openRadioPlaylist { font-size: 12px; background: var(--yellow) }
+#radioModal { width: 834px; --stripe: repeating-linear-gradient(-45deg,var(--ink) 0 9px,var(--orange) 9px 18px) }
+.radio-layout {
+  display: grid; grid-template-columns: minmax(0,1.12fr) minmax(0,1fr);
+  align-items: start; gap: 22px; margin-top: 20px;
+}
+.radio-deck, .radio-library { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; min-width: 0 }
+.radio-now {
+  display: grid; grid-template-columns: 34% minmax(0,1fr); align-items: center; gap: 16px;
+  padding: 19px 16px; border-radius: 7px; background: var(--ink); color: var(--paper);
+  box-shadow: 4px 4px var(--orange);
+}
+.radio-vinyl {
+  aspect-ratio: 1; border-radius: 50%; border: 2px solid var(--paper);
+  background:
+    radial-gradient(circle at 50% 39%, var(--yellow) 0 4%, transparent 5%),
+    radial-gradient(circle, var(--ink) 0 5%, var(--orange) 6% 28%, transparent 29%),
+    repeating-radial-gradient(circle, transparent 0 3px, #ffffff23 3px 4px),
+    repeating-conic-gradient(from 36deg, #24242e 0deg, #64636d 28deg, #24242e 52deg 180deg);
+  animation: radio-spin 4s linear infinite paused;
+}
+#radioModal.playing .radio-vinyl { animation-play-state: running }
+@keyframes radio-spin { to { rotate: 1turn } }
+#radioTrackTitle {
+  min-width: 0; overflow: hidden;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  white-space: normal; overflow-wrap: anywhere;
+  font: 1000 19px/1.3 var(--display); margin-bottom: 6px;
+}
+#radioSource, #radioTrackCount {
+  display: inline-block; padding: 2px 6px; background: var(--yellow); color: var(--ink);
+  font-size: 12px; font-weight: 900; rotate: -3deg;
+}
+.radio-track small { margin-left: 5px; font-weight: 900; letter-spacing: .06em }
+.radio-track .radio-spectrum { margin-top: 12px }
+#radioModal input[type=range] { width: 100%; min-width: 0; height: 28px; margin: 0; accent-color: var(--ink); cursor: pointer }
+#radioTime { flex: none; font: bold 13px monospace }
+.radio-transport, .radio-mix { display: grid; align-items: center; gap: 10px }
+.radio-transport { grid-template-columns: 1fr 1.4fr 1fr }
+.radio-transport button, #radioLoop { min-height: 40px; padding-inline: 3px }
+#radioMiniBar [data-radio-control=play], .radio-transport [data-radio-control=play] { background: var(--jade) }
+.radio-transport [data-radio-control=play] { min-height: 50px; font-size: 19px }
+.radio-mix { grid-template-columns: 28% auto 1fr; font-size: 13px; font-weight: 900 }
+#radioVolumeValue { display: inline-block; min-width: 4ch; font-variant-numeric: tabular-nums }
+.radio-library { gap: 10px }
+#importRadioFiles { min-height: 44px; background: var(--energy),var(--orange); font-size: 17px }
+#radioModal.dragging #importRadioFiles { background: var(--jade); outline: 3px dashed var(--ink); outline-offset: 4px }
+.radio-import-hint, #radioStatus { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere }
+#radioStatus { padding: 5px 8px; border-left: 5px solid var(--orange); background: var(--cream); font-weight: 800 }
+#radioLibraryTitle { font-size: 16px; border-top: 2px dashed; padding-top: 10px }
+#radioTrackCount { margin-left: 4px }
+#radioPlaylist { counter-reset: track; max-height: min(32dvh,224px); margin: 0; padding: 3px 6px 6px 2px; overflow: auto; scrollbar-width: thin }
+#radioPlaylist li { display: flex; align-items: center; gap: 9px; counter-increment: track }
+#radioPlaylist li + li { margin-top: 9px }
+#radioPlaylist button { border-width: 2px; --lift: 2px; min-height: 36px }
+#radioPlaylist [data-index] { flex: 1; justify-content: start }
+#radioPlaylist [data-index]::before { content: counter(track,decimal-leading-zero); font: bold 13px monospace }
+#radioPlaylist [aria-current=true] { background: var(--jade) }
+#radioPlaylist [aria-current=true]::before { content: '▶' }
+#radioPlaylist [data-remove] { flex: none; font-size: 12px; background: #ffd9d6 }
+#radioPlaylist button:focus-visible { outline-offset: -5px; outline-width: 2px }
+@media (hover: none) and (pointer: coarse) {
+  #closeRadio kbd { display: none }
+}
+@media (max-width: 620px) {
+  .radio-layout { grid-template-columns: minmax(0,1fr); margin-top: 14px; gap: 20px }
+  .radio-deck { gap: 10px }
+  .radio-now { padding: 12px; gap: 12px }
+  #radioTrackTitle { font-size: 16px; line-height: 1.25 }
+  #radioModal .atlas-resume { padding-inline: 8px; gap: 5px }
+}
+@media (max-height: 520px) {
+  #radioMiniBar { margin-block: 7px 2px }
+  #radioModal .atlas-heading > div { display: flex; flex-direction: row-reverse; align-items: center; gap: 10px }
+  #radioModal .atlas-heading small { display: inline-flex; font-size: 9px }
+  .radio-layout { margin-top: 10px; gap: 15px; font-size: 13px }
+  .radio-deck, .radio-library { gap: 7px }
+  .radio-now { grid-template-columns: 66px minmax(0,1fr); padding: 9px 12px; gap: 12px }
+  #radioTrackTitle { font-size: 14px; line-height: 1.22; margin-bottom: 3px }
+  .radio-track .radio-spectrum { height: 15px; margin-top: 5px }
+  #radioTime { font-size: 11px }
+  #radioModal input[type=range] { height: 22px }
+  .radio-transport button, #radioLoop, #importRadioFiles { min-height: 32px; padding-block: 2px }
+  .radio-transport [data-radio-control=play] { min-height: 38px; font-size: 15px }
+  #radioLibraryTitle { font-size: 14px; padding-top: 5px }
+  .radio-import-hint, #radioStatus { font-size: 11px; line-height: 1.35 }
+  #radioPlaylist { max-height: 23dvh }
 }
 
 @media (prefers-reduced-motion: reduce) {

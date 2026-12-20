@@ -100,7 +100,7 @@
 }
 .book-entry span { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px }
 .book-entry small, .road-book #garageSummary { color: #564e47; font-size: 15px; font-weight: 700; white-space: normal }
-.book-entry::after, .road-book #openKeybinds::after {
+.book-entry::after, .road-book :is(#openKeybinds,#openRadioPlayer)::after {
   content: ''; width: 9px; height: 9px; border: solid; border-width: 3px 3px 0 0; rotate: 45deg; flex: none;
 }
 .book-links { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 2px solid; padding-top: 12px }
@@ -126,11 +126,23 @@
 #pauseWeather i { width: 14px; height: 14px; border-radius: 50%; background: var(--swatch); border: 2px solid; flex: none }
 .drive-choices button[aria-pressed=true] { background: var(--jade); border-color: var(--ink); box-shadow: 3px 3px var(--ink) }
 #systemSettings button { min-height: calc(var(--row) * .86) }
-#systemSettings button[aria-pressed]::after {
+.road-book :is(#openKeybinds,#openRadioPlayer)::after { margin-left: auto }
+@media (min-width: 560px) {
+  #systemSettings:not([hidden]) { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 20px }
+  #systemSettings button:nth-child(2) { border-top: none }
+  #pauseFullscreen[hidden] + #pauseQuality { grid-column: 1 / -1 }
+  .road-book #openKeybinds small { display: none }
+}
+#qualityLabel {
+  margin-left: auto; min-width: 81px; text-align: center; padding: 6px 12px; font-size: 15px;
+  border: 2px solid; border-radius: 22px; background: #eee7d9;
+}
+#pauseQuality[aria-pressed=true] small { background: var(--jade) }
+#systemSettings button[aria-pressed]:not(#pauseQuality)::after {
   content: '关闭'; margin-left: auto; padding: 6px 12px 6px 35px; font-size: 15px;
   border: 2px solid; border-radius: 22px; background: radial-gradient(circle at 16px, var(--ink) 8px, transparent 8.5px), #eee7d9;
 }
-#systemSettings button[aria-pressed=true]::after {
+#systemSettings button[aria-pressed=true]:not(#pauseQuality)::after {
   content: '开启'; padding-inline: 12px 35px;
   background: radial-gradient(circle at calc(100% - 16px), var(--ink) 8px, transparent 8.5px), var(--jade);
 }
@@ -248,7 +260,7 @@
   .mode-choices small { font-size: 12px }
   #pauseWeather i { width: 11px; height: 11px }
   #systemSettings button { min-height: clamp(44px, 14vh, 68px) }
-  #systemSettings button[aria-pressed]::after { padding-block: 4px; font-size: 14px }
+  #systemSettings button[aria-pressed]:not(#pauseQuality)::after, #qualityLabel { padding-block: 4px; font-size: 14px }
   @media (max-height: 360px) {
     #pauseModal.road-book { --row: 42px; padding-block: 6px 4px }
     .book-heading { padding-bottom: 8px }

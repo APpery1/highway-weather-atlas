@@ -6,7 +6,7 @@ import { createKeybinds, formatKeyCode } from '../config/keybinds.js';
 import { LANE_COUNT } from '../world/trackMath.js';
 import { createSwipeSteer } from './swipeSteer.js';
 
-const SWATCHES = ['#a993fc', '#00e5a0', '#5471cd', '#ffd426', '#b6ecff', '#bbaba2'];
+const SWATCHES = ['#a993fc', '#ff7034', '#5471cd', '#ffd426', '#b6ecff', '#e8cf9b'];
 
 function isTouchDevice() {
   return typeof window !== 'undefined' &&
@@ -66,6 +66,166 @@ export function toggleFullscreen() {
   } catch {
     return false;
   }
+}
+
+function radioTime(seconds) {
+  return String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(Math.floor(seconds % 60)).padStart(2, '0');
+}
+
+function bindRadio({ radio, unlockRadio }, $, on) {
+  const modal = $('radioModal'), list = $('radioPlaylist'), files = $('radioFiles');
+  const volume = $('radioVolume'), loop = $('radioLoop'), progress = $('radioProgress');
+  const time = $('radioTime'), feedback = $('radioStatus');
+  const playButtons = document.querySelectorAll('[data-radio-control="play"]');
+  const audio = radio.audio;
+  let muted = false, status = '', spinning = false, lastSecond = -1, duration = -1;
+
+  function showStatus() {
+    feedback.textContent = [muted ? '全局已静音' : '', status].filter(Boolean).join(' · ') || '就绪 · FM 97.4';
+  }
+
+  function libraryRow(track, index) {
+    const row = document.createElement('li');
+    row.dataset.id = track.id;
+    const play = document.createElement('button');
+    play.type = 'button';
+    play.dataset.index = index;
+    play.title = track.title;
+    const label = document.createElement('span');
+    label.textContent = track.title;
+    play.append(label);
+    row.append(play);
+    if (track.custom) {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.dataset.remove = index;
+      remove.textContent = '删除';
+      remove.setAttribute('aria-label', '删除 ' + track.title);
+      row.append(remove);
+    }
+    return row;
+  }
+
+  function render() {
+    const state = radio.getState();
+    for (const id of ['radioMiniTitle', 'radioTrackTitle']) {
+      $(id).textContent = $(id).title = state.title;
+    }
+    $('radioSource').textContent = state.source;
+    for (const button of playButtons) {
+      const label = state.enabled ? '暂停' : '播放';
+      button.textContent = (state.enabled ? '⏸' : '▶') + (modal.contains(button) ? ' ' + label : '');
+      button.setAttribute('aria-label', label);
+    }
+    loop.textContent = state.loopMode === 'single' ? '单曲循环' : '列表循环';
+    loop.setAttribute('aria-label', '切换循环模式：' + loop.textContent);
+    volume.value = Math.round(state.volume * 100);
+    $('radioVolumeValue').value = volume.value + '%';
+    $('radioTrackCount').textContent = String(state.trackCount).padStart(2, '0');
+    // Preserve focus and scroll when playback/volume changes or more files arrive.
+    state.tracks.forEach((track, i) => {
+      let row = list.children[i];
+      if (row?.dataset.id !== track.id) {
+        const next = libraryRow(track, i);
+        if (row) row.replaceWith(next);
+        else list.append(next);
+        row = next;
+      }
+      row.firstElementChild.setAttribute('aria-current', String(i === state.index));
+    });
+    while (list.children.length > state.trackCount) list.lastElementChild.remove();
+    status = state.status;
+    showStatus();
+  }
+  const unsubscribe = radio.subscribe(render);
+  render();
+
+  for (const button of document.querySelectorAll('[data-radio-control]')) {
+    on(button, 'click', () => {
+      unlockRadio();
+      const command = button.dataset.radioControl;
+      if (command === 'play') radio.setEnabled(!radio.enabled);
+      else if (command === 'prev') radio.prev();
+      else radio.next();
+    });
+  }
+  on(list, 'click', e => {
+    const button = e.target.closest('button');
+    if (!button) return;
+    unlockRadio();
+    if (button.dataset.remove !== undefined) {
+      const i = Number(button.dataset.remove);
+      radio.remove(i);
+      list.children[Math.min(i, list.children.length - 1)].firstElementChild.focus();
+    } else radio.select(Number(button.dataset.index));
+  });
+  on(loop, 'click', () => radio.setLoopMode(radio.loopMode === 'list' ? 'single' : 'list'));
+  on(volume, 'input', () => radio.setVolume(volume.valueAsNumber / 100));
+  on(progress, 'input', () => radio.seek(progress.valueAsNumber));
+  on($('importRadioFiles'), 'click', () => { unlockRadio(); files.click(); });
+  on(files, 'change', () => {
+    if (files.files.length) radio.importFiles(files.files);
+    files.value = '';
+  });
+  on(modal, 'dragover', e => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    modal.classList.add('dragging');
+  });
+  on(modal, 'dragleave', e => {
+    if (!modal.contains(e.relatedTarget)) modal.classList.remove('dragging');
+  });
+  on(modal, 'drop', e => {
+    e.preventDefault();
+    modal.classList.remove('dragging');
+    unlockRadio();
+    radio.importFiles(e.dataTransfer.files);
+  });
+
+  // Partition all 32 FFT bins once, with narrower bands for bass and midrange.
+  const scales = Array.from({ length: 65 }, (_, i) => `scaleY(${i / 64})`);
+  const bars = [];
+  for (const meter of document.querySelectorAll('.radio-spectrum')) {
+    const count = Number(meter.dataset.spectrum);
+    let from = 0;
+    for (let i = 1; i <= count; i++) {
+      const el = document.createElement('i');
+      const to = Math.round(i + (32 - count) * (i / count) ** 2);
+      meter.append(el);
+      bars.push({ el, from, to, level: -1 });
+      from = to;
+    }
+  }
+  function tick(bins, silent) {
+    for (let i = 0; i < bars.length; i++) {
+      const bar = bars[i];
+      let peak = 0;
+      for (let j = bar.from; j < bar.to; j++) peak = Math.max(peak, bins[j]);
+      const level = Math.round(peak / 4);
+      if (bar.level === level) continue;
+      bar.level = level;
+      bar.el.style.transform = scales[level];
+    }
+    if (!modal.open) return;
+    if (muted !== silent) { muted = silent; showStatus(); }
+    const active = !audio.paused && !silent && radio.volume > 0;
+    if (spinning !== active) {
+      spinning = active;
+      modal.classList.toggle('playing', active);
+    }
+    const end = Number.isFinite(audio.duration) ? audio.duration : 0;
+    const position = audio.currentTime || 0;
+    if (duration !== end || lastSecond !== Math.floor(position)) {
+      duration = end;
+      lastSecond = Math.floor(position);
+      progress.disabled = !end;
+      progress.max = end;
+      time.textContent = radioTime(position) + ' / ' + radioTime(end);
+      progress.setAttribute('aria-valuetext', time.textContent);
+    }
+    if (Math.abs(progress.valueAsNumber - position) >= .09) progress.valueAsNumber = position;
+  }
+  return { tick, unsubscribe };
 }
 
 export function createHUD(actions) {
@@ -139,6 +299,9 @@ export function createHUD(actions) {
   const guideModal = $('guideModal');
   const garageModal = $('garageModal');
   const keybindModal = $('keybindModal');
+  const radioModal = $('radioModal');
+  const radioUI = bindRadio(actions, $, on);
+  let radioTrigger;
   const keybindStatus = $('keybindStatus');
   const keybindHelp = keybindStatus.textContent;
   const keybindButtons = new Map();
@@ -149,6 +312,8 @@ export function createHUD(actions) {
   const pauseMute = $('pauseMute');
   const pauseRadio = $('pauseRadio');
   const pauseFullscreen = $('pauseFullscreen');
+  const pauseQuality = $('pauseQuality');
+  const qualityLabel = $('qualityLabel');
   const pauseRestart = $('pauseRestart');
 
   // Mobile compact top bar & collapsible weather drawer controls
@@ -378,6 +543,7 @@ export function createHUD(actions) {
   function setGuideOpen(open) {
     if (open === guideModal.open) return;
     if (open) {
+      setRadioModalOpen(false);
       setGarageModalOpen(false);
       if (pauseModal.open) actions.setPauseMenuOpen(false);
       clearInputs();
@@ -438,6 +604,7 @@ export function createHUD(actions) {
 
   function setPauseMenuOpen(open) {
     if (!open) {
+      setRadioModalOpen(false);
       if (runsModal.open) runsModal.close();
       setGarageModalOpen(false);
       setKeybindModalOpen(false);
@@ -513,6 +680,7 @@ export function createHUD(actions) {
     if (open === keybindModal.open) return;
     showRecording();
     if (open) {
+      setRadioModalOpen(false);
       setGarageModalOpen(false);
       // Keep the parent dialog and its pause state intact; closing restores focus to settings.
       if (!pauseModal.open) actions.setPauseMenuOpen(true);
@@ -585,6 +753,7 @@ export function createHUD(actions) {
   function setGarageModalOpen(open) {
     if (open === garageModal.open) return;
     if (open) {
+      setRadioModalOpen(false);
       setGuideOpen(false);
       setKeybindModalOpen(false);
       if (!titleOpen && !pauseModal.open) actions.setPauseMenuOpen(true);
@@ -603,6 +772,32 @@ export function createHUD(actions) {
   on($('finishGarage'), 'click', () => setGarageModalOpen(false));
   on($('resetGarage'), 'click', actions.resetGarage);
   on(garageModal, 'cancel', e => { e.preventDefault(); setGarageModalOpen(false); });
+
+  function setRadioModalOpen(open, trigger = document.activeElement) {
+    if (open === radioModal.open) return;
+    if (open) {
+      if (safetyScreen.open || runsModal.open) return;
+      setGuideOpen(false);
+      setGarageModalOpen(false);
+      setKeybindModalOpen(false);
+      clearInputs();
+      radioTrigger = trigger;
+      radioModal.showModal();
+      radioModal.scrollTop = 0;
+    } else {
+      radioModal.classList.remove('dragging');
+      radioModal.close();
+      radioTrigger?.focus({ preventScroll: true });
+      radioTrigger = null;
+    }
+    actions.onRadioModalChange(open);
+    if (open) actions.unlockRadio();
+  }
+  for (const id of ['openRadioPlayer', 'openRadioPlaylist']) {
+    on($(id), 'click', e => setRadioModalOpen(true, e.currentTarget));
+  }
+  on($('closeRadio'), 'click', () => setRadioModalOpen(false));
+  on(radioModal, 'cancel', e => { e.preventDefault(); setRadioModalOpen(false); });
 
   function toggleMenu(event) {
     if (!pauseModal.open) event?.currentTarget.focus({ preventScroll: true });
@@ -627,6 +822,7 @@ export function createHUD(actions) {
   on(pauseMute, 'click', actions.toggleMute);
   on(pauseRadio, 'click', actions.toggleRadio);
   on(pauseFullscreen, 'click', () => { gesture(); toggleDisplay(); });
+  on(pauseQuality, 'click', actions.toggleQuality);
   on(pauseRestart, 'click', () => {
     if (titleOpen) return;
     gesture();
@@ -700,7 +896,7 @@ export function createHUD(actions) {
   }
 
   function touchBlocked() {
-    return titleOpen || guideModal.open || pauseModal.open || isCrashing || isChallengeGameOver || isSettlementOpen;
+    return titleOpen || guideModal.open || pauseModal.open || radioModal.open || isCrashing || isChallengeGameOver || isSettlementOpen;
   }
 
   // Capture each finger independently, even when a second finger presses the same button.
@@ -797,6 +993,7 @@ export function createHUD(actions) {
   let lastX = 0;
   let lastY = 0;
   on(canvas, 'pointerdown', e => {
+    if (radioModal.open) return;
     gesture();
     if (drawerOpen) setDrawerOpen(false);
     if (dragPointerId !== null) return;
@@ -832,6 +1029,13 @@ export function createHUD(actions) {
         acceptWarning();
       }
       return;
+    }
+    if (radioModal.open) {
+      if (escape) {
+        e.preventDefault();
+        if (!e.repeat) setRadioModalOpen(false);
+      }
+      return; // Leave native button, slider and tab navigation intact.
     }
     // A held confirmation key must not activate the newly focused control.
     if (activate && e.repeat && (titleOpen || pauseModal.open)) {
@@ -948,7 +1152,10 @@ export function createHUD(actions) {
     for (const btn of modeOptions) btn.setAttribute('aria-pressed', String(btn.dataset.mode === vm.gameMode));
     for (const btn of cameraOptions) btn.setAttribute('aria-pressed', String(Number(btn.dataset.camera) === vm.cameraPreset));
     const drive = `${isChallenge ? '挑战' : '休闲'} · ${vm.cameraLabel} · ${weatherPresets[vm.weatherKey].label}`;
-    const system = `${soundOn ? '音效开启' : '静音'} · 电台${vm.radioEnabled ? '开启' : '关闭'} · 按键`;
+    const quality = vm.qualityTier === 'high' ? '高' : '标准';
+    const system = `${soundOn ? '音效开启' : '静音'} · 电台${vm.radioEnabled ? '开启' : '关闭'} · ${quality}画质 · 按键`;
+    if (qualityLabel.textContent !== quality) qualityLabel.textContent = quality;
+    pauseQuality.setAttribute('aria-pressed', String(vm.qualityTier === 'high'));
     if (driveSummary.textContent !== drive) driveSummary.textContent = drive;
     if (systemSummary.textContent !== system) systemSummary.textContent = system;
     pauseMute.setAttribute('aria-pressed', String(soundOn));
@@ -1105,6 +1312,7 @@ export function createHUD(actions) {
   }
 
   function dispose() {
+    radioUI.unsubscribe();
     container.dispose();
     setGuideOpen(false);
     setPauseMenuOpen(false);
@@ -1115,6 +1323,8 @@ export function createHUD(actions) {
 
   return {
     sync,
+    tickRadio: radioUI.tick,
+    setRadioModalOpen,
     getInputs,
     clearInputs,
     clearSteering,

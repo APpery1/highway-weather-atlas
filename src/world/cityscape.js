@@ -6,7 +6,9 @@ import { createPainterlyBuildingMRTMaterial,createBillboardMRTMaterial,
   createCityBaseMRTMaterial,createObstructionLights } from '../graphics/mrtMaterials.js';
 
 const CITY_CHUNK=2*CHUNK_LENGTH,SLOTS=10,GROUND=-32;
-const OFFICE=0,HOME=1,STEEL=2,AMBER=3,ICE=4,CRYSTAL=5,GARDEN=6;
+const OFFICE=0,HOME=1,STEEL=2,AMBER=3,ICE=4,CRYSTAL=5,GARDEN=6,LOUVER=7;
+const CONCRETE=8;
+const ends=[-1,1];
 const mod=(x,n)=>(x%n+n)%n;
 function randomStream(id){
   let state=Math.imul(id,839047)+617453;
@@ -20,8 +22,10 @@ function randomStream(id){
 // Chunk-local indexed buffers. Buildings share a draw even when their glazing, lights
 // and haze differ. All murals in a chunk share one atlas draw.
 class Batch{
-  position=[];normal=[];uv=[];meta=[];phase=[];indices=[];
-  quad(a,b,c,d,uv,meta,n0,n1){
+  position=[];normal=[];uv=[];meta=[];shade=[];phase=[];indices=[];
+  // Shade = contact light, face-local UV, width in metres (0: continuous ring,
+  // negative: unframed cap). Separate from the facade's metric texture coordinates.
+  quad(a,b,c,d,uv,meta,span=0,lo=.74,hi=1,n0,n1){
     const i=this.position.length/3;
     this.position.push(...a,...b,...c,...d);
     this.indices.push(i,i+1,i+2,i,i+2,i+3);
@@ -30,10 +34,14 @@ class Batch{
       const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2];
       const u=d[0]-a[0],v=d[1]-a[1],w=d[2]-a[2];
       const nx=y*w-z*v,ny=z*u-x*w,nz=x*v-y*u,len=Math.hypot(nx,ny,nz);
+      if(!(len>0))throw new Error('Degenerate city face');
       n0=n1=[nx/len,ny/len,nz/len];
     }
     this.normal.push(...n0,...n1,...n1,...n0);
-    if(meta)this.meta.push(...meta,...meta,...meta,...meta);
+    if(meta){
+      this.meta.push(...meta,...meta,...meta,...meta);
+      this.shade.push(lo,0,0,span, lo,1,0,span, hi,1,1,span, hi,0,1,span);
+    }
   }
   flare(p,phase){
     const i=this.position.length/3;
@@ -45,7 +53,7 @@ class Batch{
   geometry(){
     const g=new T.BufferGeometry();
     for(const [name,data,size] of [['position',this.position,3],['normal',this.normal,3],
-      ['uv',this.uv,2],['aMeta',this.meta,4],['aPhase',this.phase,1]]){
+      ['uv',this.uv,2],['aMeta',this.meta,4],['aShade',this.shade,4],['aPhase',this.phase,1]]){
       if(data.length)g.setAttribute(name,new T.Float32BufferAttribute(data,size));
     }
     g.setIndex(this.indices);g.computeBoundingSphere();
@@ -122,7 +130,6 @@ function plot(streets,s,side,offset,layer,w,d){
   return {x,z,rx,rz,deck:pos.y,side};
 }
 
-const square=[0,0,1,0,1,1,0,1];
 function construct(batch,base,lot,kind,layer,w,d,h,print,rng){
   const {rx,rz,deck,side}=lot,x0=lot.x-base.x,z0=lot.z-base.z;
   const bottom=layer===0?deck-11:layer===1?-24:GROUND;
@@ -134,8 +141,13 @@ function construct(batch,base,lot,kind,layer,w,d,h,print,rng){
   const beacon=(x,y,z)=>batch('light').flare(point(x,y,z),seed);
 
   // Extrude four corners, optionally tilting the upper cut or the whole cap.
-  function box(x,y,z,width,height,depth,finish=STEEL,slope=0,tiltBase=false,yaw=0){
+  const accent=tint<.47?AMBER:ICE;
+  const capUV=points=>points.flatMap(p=>[p[0]-x0,p[2]-z0]);
+  function box(x,y,z,width,height,depth,finish=STEEL,slope=0,tiltBase=false,yaw=0,loAO=.74,hiAO=1){
     const c=Math.cos(yaw),s=Math.sin(yaw),lo=[],hi=[];
+    // Sills align with the first habitable floor; bridge glazing and enamel
+    // signs start at their own lower rail. Office tiers share a single datum.
+    const datum=finish===HOME||finish===CRYSTAL||finish===AMBER||finish===ICE?y:bottom;
     for(let i=0;i<4;i++){
       const a=(i<2?-.5:.5)*width,b=(i===0||i===3?-.5:.5)*depth;
       const px=x+a*c+b*s,pz=z+b*c-a*s;
@@ -146,21 +158,25 @@ function construct(batch,base,lot,kind,layer,w,d,h,print,rng){
     for(let i=0;i<4;i++){
       const j=(i+1)%4,span=i%2?width:depth;
       building.quad(lo[i],lo[j],hi[j],hi[i],
-        [0,lo[i][1]-bottom,span,lo[j][1]-bottom,span,hi[j][1]-bottom,0,hi[i][1]-bottom],meta);
+        [0,lo[i][1]-datum,span,lo[j][1]-datum,span,hi[j][1]-datum,0,hi[i][1]-datum],
+        meta,span,loAO,hiAO);
     }
-    building.quad(hi[0],hi[1],hi[2],hi[3],square,meta);
-    if(layer<3)building.quad(lo[3],lo[2],lo[1],lo[0],square,meta);
+    building.quad(...hi,capUV(hi),meta,-width,.95,.99);
+    if(layer!==3&&y>GROUND){
+      lo.reverse();
+      building.quad(...lo,capUV(lo),meta,-width,.46,.52);
+    }
   }
   // Consecutive tapered belts can share a rim without internal cap faces.
-  function lathe(profile){
-    const count=12,step=2*Math.PI/count;
+  function lathe(profile,x=0,z=0,count=16){
+    const step=2*Math.PI/count;
     let last;
     for(let row=0;row<profile.length;row++){
       const [y,r,finish]=profile[row],ring=[],normals=[];
       const rise=row?y-profile[row-1][0]:0,delta=row?profile[row-1][1]-r:0;
       for(let i=0;i<count;i++){
         const c=Math.cos(step*i),s=-Math.sin(step*i);
-        ring.push(point(r*c,y,r*s));
+        ring.push(point(x+r*c,y,z+r*s));
         normals.push([(rx*c-rz*s)*rise,delta,(rz*c+rx*s)*rise]);
       }
       if(last){
@@ -168,175 +184,315 @@ function construct(batch,base,lot,kind,layer,w,d,h,print,rng){
         const v0=last[0][1]-bottom,v1=y-bottom,span=step*(r+profile[row-1][1])*.5;
         for(let i=0;i<count;i++){
           const j=(i+1)%count,a=i*span,b=a+span;
-          building.quad(last[i],last[j],ring[j],ring[i],[a,v0,b,v0,b,v1,a,v1],meta,normals[i],normals[j]);
+          const under=delta<-rise;
+          building.quad(last[i],last[j],ring[j],ring[i],[a,v0,b,v0,b,v1,a,v1],
+            meta,0,under?.45:.72,under?.57:1,normals[i],normals[j]);
         }
       }
       if(!row||row===profile.length-1){
         meta[1]=STEEL;
         const cap=row?ring:ring.slice().reverse();
-        for(let i=1;i<count-1;i+=2)building.quad(cap[0],cap[i],cap[i+1],cap[i+2],square,meta);
+        for(let i=1;i<count-1;i+=2){
+          const face=[cap[0],cap[i],cap[i+1],cap[i+2]];
+          building.quad(...face,capUV(face),meta,-.001,row?.96:.5,row?.96:.5);
+        }
       }
       last=ring;
     }
   }
-  if(bottom>GROUND&&kind!=='quay')box(0,GROUND,0,w*.89,bottom-GROUND,d*.89);
+  // A sheared beam has vertical end cuts, so its joints land exactly on a shaft.
+  function beam(x,y,z,X,Y,Z,thick=.32){
+    const run=Math.hypot(X-x,Z-z);
+    const slope=(Y-y)/run,cut=thick*Math.hypot(1,slope);
+    box((x+X)*.5,(y+Y-cut)*.5,(z+Z)*.5,run,cut,thick,STEEL,slope,true,Math.atan2(z-Z,X-x));
+  }
+  function corners(x,y,z,a,b,t,size=.38){
+    for(const i of ends)for(const j of ends)
+      box(x+i*a*.5,y,z+j*b*.5,size,t,size,STEEL,0,false,0,.84);
+  }
+  function chiller(x,y,z,a=1.6,b=1.24){
+    box(x,y,z,a,1.12,b,LOUVER);
+    box(x,y+1.12,z,a+.12,.15,b+.12);
+  }
+  function antenna(x,y,z,t,aerial=false){
+    box(x,y,z,.48,t*.37,.48);
+    box(x,y+t*.37,z,.17,t*.63,.17);
+    if(aerial)for(const k of [.72,.9])box(x,y+k*t,z,1.64,.1,.1);
+    else beacon(x,y+t+.12,z);
+  }
+  function tank(x,y,z,r){
+    for(const i of ends)box(x+i*r*.55,y,z,.16,.82,r*.86);
+    lathe([[y+.8,r],[y+1.03,r*1.04,STEEL],[y+2.74,r,STEEL],
+      [y+2.92,r*1.04,ICE],[y+3.4,r*.32,STEEL]],x,z,8);
+  }
+  function bridge(y,gap,breadth,alongZ){
+    const member=(level,a,t,b,finish)=>box(0,level,0,alongZ?b:a,t,alongZ?a:b,finish);
+    member(y,gap,3.65,breadth,CRYSTAL);
+    for(const dy of [-.68,3.65])member(y+dy,gap,.68,breadth+.48,STEEL);
+    member(y-.84,gap,.16,breadth*.38,accent);
+    for(const i of ends)for(const j of ends){
+      const a=i*gap*.5,b=j*breadth*.44;
+      if(alongZ)beam(b,y-5,a,b,y-.54,a*.39,.58);
+      else beam(a,y-4,b,a*.39,y-.54,b,.49);
+    }
+  }
+  function balcony(x,y,z,length,sideWall=false){
+    const a=sideWall?length:.89,b=sideWall?.89:length;
+    box(x,y,z,a,.24,b,CONCRETE);
+    box(x-(sideWall?0:.38),y+.24,z+(sideWall?side*.38:0),sideWall?a:.12,.87,sideWall?.12:b,STEEL,0,false,0,.65,.88);
+    box(x-(sideWall?0:.38),y+1.12,z+(sideWall?side*.38:0),sideWall?a:.16,.09,sideWall?.16:b,accent);
+  }
+  const floorH=2.95+.25*(seed%1);
+  if(bottom>GROUND&&kind!=='quay')box(0,GROUND,0,w*.89,bottom-GROUND,d*.89,CONCRETE);
   switch(kind){
     case 'frame':{
-      // The opening runs across the lot, so the river is visible through it from the road.
-      const podium=h*.21,link=bottom+h*.68;
-      box(0,bottom,0,w,podium,d,OFFICE);
-      for(const end of [-1,1]){
-        const z=end*d*.365;
-        box(0,bottom+podium,z,w*.82,h-podium,d*.27,CRYSTAL);
-        box(-.37*w,bottom+podium,z-end*d*.131,.65,h-podium,.46,ICE);
-        box(.14*w,roof,z,w*.4,end<0?2:5,d*.14);
+      const podium=bottom+h*.21,top=roof-10;
+      box(0,bottom,0,w*.86,7,d*.9,CONCRETE,0,false,0,.69,.81);
+      for(let k=-3;k<=3;k++)box(-w*.47,bottom,k*d*.148,.86,7,.84,CONCRETE);
+      box(0,bottom+7,0,w,podium-bottom-9,d,OFFICE);
+      box(0,podium-2,0,w*.97,2,d*.97,LOUVER);
+      for(const i of ends){
+        const z=i*d*.365,a=w*.82,b=d*.27;
+        let y=podium;
+        for(const level of [bottom+.43*h,bottom+.78*h,top]){
+          box(0,y,z,a,level-y,b,CRYSTAL,0,false,0,.72,.85);
+          if(level<top)box(0,level,z,a-.28,2.34,b-.24,LOUVER);
+          y=level+2.34;
+        }
+        corners(0,podium,z,a,b,top-podium,.74);
+        box(-a*.5-.04,podium,z-i*b*.36,.23,top-podium,.21,ICE);
+        chiller(-.23*w,roof,z,2.9,2.15);
       }
-      box(0,link,0,w*.59,4.5,d*.47,OFFICE);
-      box(0,link-.65,0,w*.63,.65,d*.49,AMBER);
-      box(0,roof-7,0,w*.9,7,d+.3,OFFICE);
-      box(0,roof-1.45,0,w*.91,.71,d+.46,ICE);
-      box(.14*w,roof+5,d*.365,.35,11,.35);beacon(.14*w,roof+16.2,d*.365);
+      bridge(bottom+h*.65,d*.46,w*.58,true);
+      box(0,top,0,w*.9,1,d+.24);
+      box(0,top+1,0,w*.87,6.6,d,CRYSTAL);
+      box(0,roof-2.4,0,w*.85,1.9,d-.24,LOUVER);
+      box(0,roof-.5,0,w*.91,.5,d+.39,ICE);
+      corners(0,top,0,w*.88,d,12.2,.68);
+      box(.14*w,roof,0,w*.4,2.6,d*.57,CONCRETE);
+      box(.14*w,roof+2.6,0,w*.27,2.3,d*.38,LOUVER);
+      const x=.14*w,y=roof+4.9;
+      for(const i of ends){
+        beam(x,y,i*2.1,x,y+11,i*.28,.51);
+        beam(x,y,i*2.1,x,y+5,-i*1.27,.31);
+        beam(x,y+5,i*1.27,x,y+11,-i*.28,.27);
+      }
+      box(x,y+10.7,0,.52,7,.69);
+      for(const dy of [11.2,17.9])beacon(x,y+dy,0);
       break;
     }
     case 'steps':{
       for(let k=0;k<4;k++){
-        const z=(k-1.5)*d*.25,top=h*(1-k*.105);
-        box(0,bottom,z,w*(.76+.075*k),top,d*.25,OFFICE);
-        box(0,bottom+top-.88,z,w*(.79+.075*k),.9,d*.25,k%2?ICE:AMBER);
+        const z=(k-1.5)*d*.25,y=bottom+h*(1-k*.105),a=w*(.76+.075*k),b=d*.25;
+        box(0,bottom,z,a,y-bottom,b,OFFICE);
+        box(0,y-.56,z,a+.69,.56,b,k%2?CONCRETE:accent);
+        box(-a*.5,y,z,.16,.91,b,CONCRETE);
+        box(-a*.34,y,z,a*.2,1.08,b*.87,GARDEN);
+        chiller(.26*a,y,z,a*.19,b*.53);
       }
-      for(const end of [-1,1]){
-        const x=end*w*.19,length=end>0?14:8;
-        box(x,roof,-.375*d,1.12,2.9,1.12);
-        box(x,roof+2.9,-.375*d,.32,length,.32);beacon(x,roof+length+3.1,-.375*d);
-      }
+      for(const i of ends)antenna(-w*.09,roof-(i>0?h*.105:0),d*(i*.125-.25),i>0?9:15);
       break;
     }
     case 'quay':{
-      // Chamfer towards approaching traffic. Everything including the fascia stays
-      // inside plot()'s reserved rectangle. The left bank reverses the corner order.
-      const rim=deck+5.3;
-      const path=[[0,-.5],[-.5,-.5],[-.5,-.32],[.38,.5],[.5,.5],[.5,-.5]];
-      if(side<0)path.push(...path.splice(1).reverse());
+      // Chamfer and sign share the same tangent, mirrored on the opposite bank.
+      const rim=deck+5.3,span=Math.hypot(.88*w,.82*d),yaw=side*Math.atan2(.88*w,.82*d);
+      const cx=-.06*w,cz=.09*d*side,c=Math.cos(yaw),s=Math.sin(yaw);
+      const along=(a,b,y,t,length,height,finish)=>box(cx+a*c+b*s,y,cz-a*s+b*c,t,height,length,finish,0,false,yaw);
+      const path=[[-.5,-.5],[-.5,-.32],[.38,.5],[.5,.5],[.5,-.5],[0,-.5]];
+      if(side<0)path.reverse();
       const ring=y=>path.map(([a,b])=>point(a*w,y,side*b*d));
       const lo=ring(GROUND),hi=ring(rim);
-      meta[1]=STEEL;
+      meta[1]=CONCRETE;
       for(let j=0;j<6;j++){
-        const k=(j+1)%6;
-        building.quad(lo[j],lo[k],hi[k],hi[j],square,meta);
+        const k=(j+1)%6,width=Math.hypot(lo[j][0]-lo[k][0],lo[j][2]-lo[k][2]);
+        building.quad(lo[j],lo[k],hi[k],hi[j],[0,0,width,0,width,rim-GROUND,0,rim-GROUND],meta,width,.68,.84);
       }
-      building.quad(hi[0],hi[1],hi[2],hi[3],square,meta);
-      building.quad(hi[3],hi[4],hi[5],hi[0],square,meta);
-      box(.226*w,rim,-side*.235*d,w*.46,roof-rim,d*.44,HOME);
-      box(.226*w,roof,-side*.235*d,w*.49,.44,d*.47);
-      box(.26*w,roof+.44,-side*.26*d,w*.22,1.4,d*.27);
-      const span=Math.hypot(.88*w,.82*d),yaw=side*Math.atan2(.88*w,.82*d);
-      const cx=-.06*w,cz=.09*d*side;
-      box(cx,rim-.52,cz,.72,.55,span+.1,ICE,0,false,yaw);
-      box(cx,rim-1.15,cz,.65,.63,span,CRYSTAL,0,false,yaw);
-      const width=span-.48,height=width*.5;
-      const y=lot.quayside?deck-10.8:rim-1.63-height;
-      panel(cx,cz,y,width,yaw);
+      // Split across the chamfer, not along the three collinear back vertices.
+      if(side>0)hi.unshift(hi.pop());
+      for(const start of [0,3]){
+        const face=[0,1,2,3].map(i=>hi[(start+i)%6]);
+        building.quad(...face,capUV(face),meta,-.001,.94,.98);
+      }
+      for(let j=-3;j<=3;j++){
+        along(-.18,j*span*.15,GROUND,.43,.51,rim-GROUND-.52,CONCRETE);
+        along(-.14,j*span*.15,rim,.09,.09,1.05,STEEL);
+      }
+      along(-.17,0,rim-.66,.87,span,.66,CONCRETE);
+      along(-.6,0,rim-.53,.06,span,.15,ICE);
+      for(const dy of [.49,1.])along(-.14,0,rim+dy,.09,span*.91,.08,STEEL);
+      box(-.23*w,rim,-side*.36*d,3.6,.85,1.5,GARDEN);
+      const x=.226*w,z=-side*.235*d,a=.46*w,b=.44*d;
+      const floors=Math.max(3,Math.round((roof-rim)/floorH)+1),top=rim+floors*floorH;
+      box(x,rim,z,a,top-rim,b,HOME);
+      corners(x,rim,z,a,b,top-rim,.27);
+      for(let j=1;j<floors;j++){
+        balcony(x-a*.5-.37,rim+j*floorH,z,b*.86);
+        balcony(x,rim+j*floorH,z+side*(b*.5+.37),a*.88,true);
+      }
+      box(x+a*.5,rim,z,.46,top-rim,1.32,LOUVER);
+      box(x+a*.5+.22,rim,z+.6,.18,top-rim,.22);
+      box(x,top-.27,z,a+.77,.37,b+.77,CONCRETE);
+      box(x,top+.1,z,a+.32,.55,b+.32,CONCRETE);
+      box(x,top+.65,z,a+.45,.13,b+.45);
+      box(x,top+.78,z,2.75,2.15,2.8,CONCRETE);
+      for(const i of ends)chiller(x-2.27,top+.78,z+i*1.15,1.24,1.64);
+      antenna(x,top+2.93,z,4.4,true);
+      const width=span-1.02,height=width*.5;
+      panel(cx-.51*c,cz+.51*s,lot.quayside?deck-10.8:rim-1.63-height,width,yaw);
       break;
     }
     case 'terrace':{
-      box(0,bottom,0,w,h*.61,d,HOME);
-      box(.11*w,bottom+h*.61,0,w*.68,h*.39,d*.8,OFFICE);
-      box(-.36*w,bottom+h*.61,0,w*.16,.8,d*.69,GARDEN);
-      if(seed%3<1.4){
-        // Water tank, raised shoulder, two steel hoops and a short aerial.
-        const r=Math.min(w,d)*.146;
-        lathe([[roof,r*.69],[roof+.66,r*.69,STEEL],[roof+.97,r,AMBER],
-          [roof+2.94,r,STEEL],[roof+3.14,r,ICE],[roof+3.65,r*.28,STEEL]]);
-        box(.37*w,roof,-.29*d,.17,6,.17);
-        box(.37*w,roof+5,-.29*d,1.64,.12,.12);
-      }
+      const y=bottom+3.6;
+      box(0,bottom,0,w*.92,3.6,d*.93,CRYSTAL);
+      box(0,y,0,w,h-3.6,d,HOME);
+      box(-.27,y-.4,0,w+.84,.41,d+.4,accent);
+      corners(0,y,0,w,d,roof-y,.28);
+      box(0,roof-.43,0,w+.54,.43,d+.54,CONCRETE);
+      box(-.38*w,roof,0,w*.18,.89,d*.9,GARDEN);
+      box(.17*w,roof,-.16*d,w*.43,2.21,d*.44,CONCRETE);
+      chiller(-.13*w,roof,-.25*d);
+      tank(.17*w,roof,.27*d,1.06);
+      antenna(.27*w,roof+2.21,-.25*d,4.3,true);
       break;
     }
     case 'horizon':{
-      const inset=rng()<.47;
-      const shaft=inset?h*.82:h;
-      box(0,bottom,0,w,shaft,d,OFFICE);
-      if(inset)box(.08*w,bottom+shaft,0,w*.64,h-shaft,d*.72,OFFICE,side*(rng()-.5)*.46);
+      // Keep the infill stream stable: the former inset variant consumed one extra roll.
+      const roll=rng(),lean=roll<.47?.25+.33*rng():.41;
+      const tier=(a,b,width,depth,style=OFFICE,slope=0)=>box(0,bottom+a*h,0,w*width,(b-a)*h,d*depth,style,slope);
+      if(roll<.2){
+        tier(0,.73,1,1);tier(.73,.91,.79,.82);tier(.91,1,.54,.56,CRYSTAL);tier(1,1.14,.025,.025,STEEL);
+      }else if(roll<.4){
+        tier(0,.77,1,1);tier(.77,.8,.95,.95,LOUVER);tier(.8,1,1,1,CRYSTAL,side*lean);
+      }else if(roll<.6){
+        tier(0,.77,1,1);
+        for(const i of ends)box(0,bottom+.77*h,i*.32*d,w*.91,h*(.23+i*.04),d*.36,CRYSTAL);
+        tier(.89,.92,.77,.29,STEEL);
+      }else if(roll<.8){
+        tier(0,.66,1,1);tier(.66,.7,.97,.97,LOUVER);
+        lathe([[bottom+.7*h,.48*Math.min(w,d)],[roof,.95,CRYSTAL]],0,0,8);
+      }else{
+        tier(0,1,1,1);tier(1,1.05,.42,.55,LOUVER);
+        box(-.34*w,roof,0,.18*w,1.87,.37*d,STEEL);
+        for(const i of ends)box(0,roof+.05*h,i*.2*d,.29,6+i*2,.3);
+      }
       break;
     }
     case 'setback':{
-      const a=h*.54,b=h*.81;
-      box(0,bottom,0,w,a,d,OFFICE);
-      box(0,bottom+a,0,w*.79,b-a,d*.81,OFFICE);
-      box(0,bottom+b,0,w*.58,h-b-2,d*.61,OFFICE);
-      box(0,bottom+a-.51,0,w+.28,.52,d+.28);
-      box(0,bottom+b-.38,0,w*.81,.39,d*.83,ICE);
-      box(0,roof-2,0,w*.56,1.38,d*.59,AMBER);
-      box(0,roof-.62,0,w*.64,.62,d*.67);
-      for(const i of [-1,1]){
-        box(i*w*.29,roof+.68,0,.25,.18,d*.61);
-        box(0,roof+.68,i*d*.305,w*.58,.18,.25);
-        for(const j of [-1,1])box(i*w*.29,roof-4.4,j*d*.305,.42,5.25,.42);
+      let y=bottom;
+      for(let k=0;k<3;k++){
+        const top=bottom+h*[.54,.81,1][k],a=w*(1-.21*k),b=d*(1-.205*k);
+        box(0,y,0,a,top-y-1.56,b,OFFICE);
+        corners(0,y,0,a,b,top-y+(k===2?3:0),.57);
+        box(0,top-1.56,0,a-.26,1.22,b-.26,LOUVER);
+        box(0,top-.34,0,a+.43,.34,b+.43,k===2?accent:CONCRETE);
+        if(k<2){
+          box(-a*.5+.63,top,0,1.07,.81,b*.76,GARDEN);
+          chiller(a*.5-.59,top,0,1,b*.3);
+        }
+        y=top;
       }
-      box(0,roof,0,w*.39,1.35,d*.42);
-      beacon(0,roof+1.64,0);break;
+      for(const i of ends){
+        box(i*w*.29,roof+1.55,0,.21,.26,d*.59,accent);
+        box(0,roof+1.55,i*d*.295,w*.58,.26,.21,accent);
+        antenna(0,roof+2.64,i*d*.14,9+i*2);
+      }
+      box(0,roof,0,w*.39,2.64,d*.42,CONCRETE);
+      break;
     }
     case 'crown':{
-      const slope=Math.tan((35+10*rng())*Math.PI/180)*side;
-      const cut=w*Math.abs(slope),shaft=h-cut-2.3;
-      box(0,bottom,0,w,shaft,d,OFFICE);
-      box(0,bottom+shaft,0,w,cut*.5+2.3,d,CRYSTAL,slope);
-      box(0,roof-cut*.5-.57,0,w+.24,.64,d+.24,STEEL,slope,true);
-      box(0,roof-cut*.5-1,0,w+.16,.45,d+.16,ICE,slope,true);
-      for(const level of h>69?[.41,.75]:[.62]){
-        const y=bottom+shaft*level;
-        box(0,y-.32,0,w+.42,2.26,d+.42);
-        box(0,y,0,w+.55,1.54,d+.55,rng()>.46?AMBER:ICE);
+      const slope=(.71+.28*rng())*side,cut=w*Math.abs(slope),shaft=h-cut-2.3;
+      let y=bottom;
+      for(const level of (h>69?[.41,.75,1]:[.62,1])){
+        const top=bottom+shaft*level;
+        box(0,y,0,w,top-y,d,OFFICE);
+        if(level<1){
+          box(0,top,0,w-.24,1.81,d-.24,LOUVER);
+          box(0,top+1.81,0,w+.47,.33,d+.47,accent);
+        }
+        y=top+2.14;
       }
-      beacon(side*w*.49,roof+.31,0);break;
+      box(0,bottom+shaft,0,w,cut*.5+2.3,d,CRYSTAL,slope);
+      const mid=roof-cut*.5;
+      for(const i of ends){
+        box(i*w*.5,bottom,0,.54,mid-bottom+i*w*.5*slope,d*.16);
+        box(i*w*.5,mid+i*w*.5*slope-.2,0,.51,.56,d+.47);
+        box(0,bottom,i*d*.5,.53,mid-bottom,.36);
+      }
+      for(let j=-2;j<=2;j++)box(0,mid-.18,j*d*.25,w+.31,.51,.38,STEEL,slope,true);
+      antenna(side*w*.48,roof-.52,0,9);
+      break;
     }
     case 'twins':{
-      for(const sign of [-1,1]){
-        const x=sign*w*.34,top=h*(sign<0?.91:1);
-        box(x,bottom,0,w*.32,top,d,OFFICE);
-        box(x,bottom+top-1.15,0,w*.33,1.22,d+.22,ICE);
-        box(x,bottom+top,0,w*.26,1.55,d*.76);
-        box(x+sign*w*.15,bottom,0,.57,top+2.5,d*.32);
+      for(const i of ends){
+        const x=i*w*.34,t=h*(i<0?.91:1),y=bottom+t,a=w*.32;
+        box(x,bottom,0,a,t*.53,d,OFFICE);
+        box(x,bottom+t*.53,0,a-.22,2,d-.22,LOUVER);
+        box(x,bottom+t*.53+2,0,a,t*.47-2,d,OFFICE);
+        corners(x,bottom,0,a,d,t+.74,.52);
+        box(x,y-.56,0,a+.51,.56,d+.59,accent);
+        box(x,y,0,a*.8,1.79,d*.58,CONCRETE);
+        box(x,y+1.79,0,a*.52,1.42,d*.38,LOUVER);
+        chiller(x,y,d*.39);
+        beacon(x,y+3.5,0);
       }
-      const y=bottom+h*.65;
-      box(0,y,0,w*.4,3.5,d*.43,AMBER);
-      for(const dy of [-.34,3.5])box(0,y+dy,0,w*.41,.34,d*.50);
-      for(let j=-1;j<=1;j++)box(j*w*.095,y,0,.22,3.5,d*.46);
-      beacon(w*.49,roof+2.78,0);break;
+      bridge(bottom+h*.67,w*.36,d*.45,false);
+      break;
     }
     case 'round':{
       const r=Math.min(w,d)*.5,neck=r*.69;
-      lathe([[bottom,neck],[roof-13,neck,OFFICE],[roof-11.5,r,STEEL],[roof-10.7,r,AMBER],
-        [roof-8,r*.96,CRYSTAL],[roof-7.4,r,AMBER],[roof-6.8,r,STEEL],[roof-5.6,r*.46,STEEL]]);
-      box(0,roof-5.6,0,.24,5.6,.24);beacon(0,roof+.24,0);break;
+      lathe([[bottom,neck],[roof-15,neck,OFFICE],[roof-12,r*.95,STEEL],
+        [roof-10.5,r*.95,LOUVER],[roof-10,r,accent],[roof-5.5,r,CRYSTAL],
+        [roof-5,r,STEEL],[roof-4.6,r,accent],[roof-4,r*.51,STEEL],[roof-1,r*.51,LOUVER]]);
+      for(let j=0;j<6;j++){
+        const c=Math.cos(j*Math.PI/3),s=Math.sin(j*Math.PI/3);
+        box(c*neck,bottom,s*neck,.52,h-14.6,.52);
+        beam(c*neck,roof-18,s*neck,c*r*.96,roof-12,s*r*.96,.81);
+      }
+      antenna(0,roof-1,0,11);
+      break;
     }
     case 'museum':{
-      box(w*.08,bottom,0,w*.78,h*.29,d*.81,STEEL);
-      box(-w*.06,bottom+h*.29,0,w*.79,h*.24,d*.85,AMBER);
-      box(0,bottom+h*.53,0,w,h*.26,d,STEEL);
-      box(-w*.03,bottom+h*.56,-d*.08,w*.96,h*.12,d*.74,CRYSTAL);
-      box(w*.10,bottom+h*.79,d*.09,w*.74,h*.21,d*.78,OFFICE);
-      box(w*.10,roof-.48,d*.09,w*.8,.5,d*.81);
-      box(w*.26,roof,0,w*.27,1.84,d*.34);
-      for(let j=0;j<4;j++)box(w*.26,roof,d*(j*.18-.22),w*.22,.65+.82*rng(),d*.15,GARDEN);
+      const a=bottom+h*.29,b=bottom+h*.53,c=bottom+h*.79;
+      box(.08*w,bottom,0,.78*w,a-bottom,d*.81,CONCRETE);
+      box(-.06*w,a,0,.79*w,b-a,d*.85,CRYSTAL,0,false,0,.71,.84);
+      box(0,b,0,w,(c-b)*.24,d,CONCRETE);
+      box(0,b+(c-b)*.24,0,w*.97,(c-b)*.55,d*.96,CRYSTAL);
+      box(0,c-(c-b)*.21,0,w,(c-b)*.21,d,CONCRETE);
+      for(const i of ends)beam(-.29*w,a-3.7,i*d*.32,-.45*w,a,i*d*.32,.68);
+      for(let j=-4;j<=4;j++)box(-w*.5,b,j*d*.1,.57,c-b,.17);
+      box(w*.10,c,d*.09,w*.74,roof-c,d*.78,OFFICE);
+      box(w*.10,roof-.48,d*.09,w*.8,.5,d*.81,CONCRETE);
+      box(w*.26,roof,0,w*.27,2.68,d*.34,CONCRETE);
+      for(let j=0;j<4;j++)box(-w*.15,roof,d*(j*.18-.19),w*.2,.79+.82*rng(),d*.16,GARDEN);
       break;
     }
     case 'residential':{
-      box(0,bottom,0,w,h,d,HOME);
-      for(let j=1;j*6.2<h;j++)box(0,bottom+j*6.2,0,w+.87,.29,d+.89);
-      for(const j of [-1,1]){
-        box(0,bottom,j*d*.275,w+.96,h+.48,.38);
-        box(j*w*.27,bottom,0,.39,h+.48,d+.98);
+      box(0,bottom,0,w,h,d,HOME,0,false,0,.73,.91);
+      corners(0,bottom,0,w,d,h+.59,.47);
+      box(-.5*w,bottom,0,.28,h,d*.19,OFFICE,0,false,0,.69,.82);
+      for(const j of ends)box(-w*.5,bottom,j*d*.11,1.26,h+.49,.37,CONCRETE);
+      box(.5*w,bottom,0,.67,h,1.46,CONCRETE);
+      for(let j=1;j*2*floorH<h-1;j++){
+        const z=(j%2?1:-1)*d*.304;
+        balcony(-w*.5-.37,bottom+j*2*floorH,z,d*.35);
       }
-      box(0,roof,0,w+.61,.55,d+.62);
-      box(.14*w,roof+.55,0,w*.41,1.87,d*.47);break;
+      box(0,roof,0,w+.67,.57,d+.62,CONCRETE);
+      box(.14*w,roof+.57,0,w*.41,2.67,d*.47,CONCRETE);
+      for(const i of ends)tank(-w*.23,roof+.57,i*d*.24,1.18);
+      antenna(.14*w,roof+3.24,0,7,true);
+      break;
     }
     case 'spire':{
-      const r=Math.min(w,d)*.5,y=bottom+h*.68;
-      lathe([[bottom,r*.76],[bottom+h*.22,r*.36,STEEL],[bottom+h*.53,r*.19,STEEL],
-        [y-6,r*.32,CRYSTAL],[y-5,r*.55,STEEL],[y-3.4,r*.83,AMBER],
-        [y-1.6,r*.97,CRYSTAL],[y+1.6,r,AMBER],[y+3.6,r*.84,CRYSTAL],
-        [y+5.2,r*.49,STEEL],[y+6,r*.28,ICE],[roof-14,r*.082,STEEL]]);
+      const r=Math.min(w,d)*.5,y=bottom+h*.68,g=bottom+h*.4;
+      lathe([[bottom,r*.57],[bottom+h*.22,r*.3,STEEL],[g-5,r*.24,STEEL],
+        [g-3,r*.68,STEEL],[g-2,r*.69,LOUVER],[g+2,r*.7,CRYSTAL],[g+2.6,r*.68,accent],
+        [g+4,r*.23,STEEL],[y-6,r*.21,STEEL],[y-4,r*.73,STEEL],[y-2.6,r*.91,LOUVER],
+        [y-2,r,AMBER],[y+2,r,CRYSTAL],[y+4.7,r*.74,CRYSTAL],[y+5.4,r*.53,ICE],
+        [y+6,r*.28,STEEL],[roof-14,r*.082,STEEL]]);
+      for(const i of ends)for(const j of ends){
+        beam(i*.64*r,bottom,j*.64*r,i*.21*r,bottom+h*.22,j*.21*r,1.22);
+        box(i*.16*r,g+4,j*.16*r,.32,y-g-10,.32);
+      }
       box(0,roof-14,0,.51,14,.51);
       for(const dy of [0,7]){
         box(0,roof-dy-.42,0,.84,.44,.84);
@@ -345,21 +501,34 @@ function construct(batch,base,lot,kind,layer,w,d,h,print,rng){
       break;
     }
   }
+  if((layer<2||layer===4)&&['residential','terrace','setback','steps','museum'].includes(kind)&&seed%1<.35){
+    const x=-w*.5-.59,z=(kind==='steps'?1:-1)*d*.42,t=Math.min(6+8*tint,h*.57);
+    const y=bottom+Math.min(h*.36,17);
+    for(const f of [.12,.88])box(x+1,y+f*t,z,1.99,.23,.23);
+    box(x,y,z,.39,t,1.36);
+    box(x,y+.15,z,.42,t-.3,1.23,accent);
+  }
   function panel(x,z,y,width,yaw){
     const c=Math.cos(yaw),s=Math.sin(yaw),height=width*.5;
     box(x,y-.15,z,.38,height+.3,width+.27,STEEL,0,false,yaw);
+    for(let i=-1;i<=1;i++){
+      const a=x+width*i*.34*s,b=z+width*i*.34*c;
+      box(a-.24*c,y+height+.14,b+.24*s,.84,.13,.14,STEEL,0,false,yaw);
+      box(a-.61*c,y+height+.02,b+.61*s,.24,.15,.56,accent,0,false,yaw);
+    }
     const corner=(a,b)=>point(x-.225*c+width*a*s,y+b*height,z+.225*s+width*a*c);
     batch('panel').quad(corner(-.5,0),corner(.5,0),corner(.5,1),corner(-.5,1),cityPrintUV[print]);
   }
   if(print==null||kind==='quay')return;
   const width=Math.min(14,d*.86),yaw=side*.52,x=-w*.10;
-  for(const j of [-1,1]){
-    box(x+j*width*.31*Math.sin(yaw),roof-.23*h,j*width*.31*Math.cos(yaw),.27,.23*h+1.66,.27);
+  const mount=kind==='residential'?4.34:3.02;
+  for(const j of ends){
+    box(x+j*width*.31*Math.sin(yaw),roof-.23*h,j*width*.31*Math.cos(yaw),.27,.23*h+mount+.06,.27);
   }
-  panel(x,0,roof+1.6,width,yaw);
+  panel(x,0,roof+mount,width,yaw);
 }
 
-const skyline=['setback','crown','twins','round','residential','frame','steps'];
+const skyline=['setback','crown','twins','round','residential','museum','steps'];
 function build(id,materials,origin){
   const start=id*CITY_CHUNK,streets=streetMap(start);
   const base=sampleTrack(start).pos,root=new T.Group(),fx=new T.Group(),batches=new Map();
@@ -438,6 +607,7 @@ function build(id,materials,origin){
   }
   for(const [key,b] of batches){
     const mesh=new T.Mesh(b.geometry(),materials[key]);
+    if(key==='building')mesh.layers.enable(2);
     if(key==='light'){mesh.renderOrder=4;fx.add(mesh);}
     else root.add(mesh);
   }

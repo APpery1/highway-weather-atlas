@@ -1,5 +1,4 @@
-// Pure WebAudio procedural soundscape & urban cruise synth radio for 《高架环游》.
-// Zero external audio assets; degrades silently when WebAudio is unavailable.
+// Procedural driving soundscape + FM 97.4 (streamed local audio).
 
 const CHUNK_LENGTH = 40;
 const WHEELBASE_M = 1.48;
@@ -20,31 +19,12 @@ const EMPTY_WEATHER = Object.freeze({
   rain: 0,
   wet: 0,
   wind: 0.05,
-  typhoon: 0,
   snow: 0,
   thunder: 0
 });
 
 // Warm pentatonic frequencies for near-miss combo chimes (C5..E6)
 const CHIME_SCALE = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
-
-// 96 BPM 16th-note urban rain-night Lo-Fi / Synthwave progression:
-// Bar 0: Fmaj9, Bar 1: G6/9, Bar 2: Em9, Bar 3: Am9
-const RADIO_STEP_SEC = 60 / 96 / 4;
-const RADIO_LOOKAHEAD = 0.15;
-const RADIO_CHORDS = [
-  [174.61, 220.0, 261.63, 329.63, 392.0],
-  [196.0, 246.94, 293.66, 329.63, 440.0],
-  [164.81, 196.0, 246.94, 293.66, 369.99],
-  [220.0, 261.63, 329.63, 392.0, 493.88]
-];
-const RADIO_BASS = [87.31, 98.0, 82.41, 110.0];
-const RADIO_ARP = [
-  0, 0, 523.25, 0, 0, 659.25, 0, 0, 0, 587.33, 0, 0, 0, 0, 440.0, 0,
-  0, 0, 587.33, 0, 0, 0, 659.25, 0, 0, 0, 493.88, 0, 0, 440.0, 0, 0,
-  0, 0, 493.88, 0, 0, 587.33, 0, 0, 0, 659.25, 0, 0, 0, 0, 392.0, 0,
-  0, 0, 523.25, 0, 0, 659.25, 0, 0, 0, 783.99, 0, 0, 0, 659.25, 0, 0
-];
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -160,7 +140,7 @@ function makePanner(ctx, panValue) {
   return ctx.createGain();
 }
 
-export function createSoundEngine() {
+export function createSoundEngine(radio) {
   const AudioCtx =
     typeof globalThis !== 'undefined'
       ? globalThis.AudioContext || globalThis.webkitAudioContext || null
@@ -169,7 +149,7 @@ export function createSoundEngine() {
   let ctx = null;
   let audioUnlocked = false;
   let audioMuted = false;
-  let radioEnabled = false;
+  let radioActive = false, radioPreview = false, tabHidden = false;
   let paused = false;
   let disposed = false;
 
@@ -187,8 +167,6 @@ export function createSoundEngine() {
   let lastJointIndex = 0;
   let nearMissSide = 1;
   let radioDuckUntil = 0;
-  let radioStep = 0;
-  let nextRadioTime = 0;
 
   // Reusable DSP node references (allocated once in initGraph)
   let masterGain = null;
@@ -216,13 +194,15 @@ export function createSoundEngine() {
   let rainGain = null;
   let sprayFilter = null;
   let sprayGain = null;
-  let typhoonFilter = null;
-  let typhoonGain = null;
+  let gustFilter = null;
+  let gustGain = null;
   let snowFilter = null;
   let snowGain = null;
-  let radioBus = null;
   let radioDuckGain = null;
   let radioMasterGain = null;
+  let radioVolGain, radioAnalyser, mediaSource;
+  const spectrum = new Uint8Array(32);
+  const unsubscribeRadio = radio.subscribe(syncRadioGain);
 
   let whiteBuf = null;
   let pinkBuf = null;
@@ -232,20 +212,18 @@ export function createSoundEngine() {
   function syncMasterGain() {
     if (!ctx || !masterGain || disposed) return;
     const now = ctx.currentTime;
-    const target = audioMuted || paused || !audioUnlocked ? 0 : 0.78;
+    const target = audioMuted || paused || tabHidden || !audioUnlocked ? 0 : 0.78;
     masterGain.gain.setTargetAtTime(target, now, 0.03);
   }
 
   function syncRadioGain() {
     if (!ctx || !radioMasterGain || disposed) return;
     const now = ctx.currentTime;
-    const active = radioEnabled && !audioMuted && !paused && audioUnlocked;
-    radioMasterGain.gain.setTargetAtTime(active ? 0.28 : 0, now, 0.03);
-    if (!active) {
-      nextRadioTime = 0;
-    } else if (nextRadioTime <= now) {
-      nextRadioTime = now + 0.04;
-    }
+    const allowed = audioUnlocked && !audioMuted && !tabHidden && (!paused || radioPreview);
+    radioActive = radio.enabled && allowed;
+    radioVolGain.gain.setTargetAtTime(radio.volume, now, .02);
+    radioMasterGain.gain.setTargetAtTime(radioActive ? .28 : 0, now, .03);
+    radio.setAllowed(allowed);
   }
 
   function makeLoop(buffer, dest) {
@@ -463,15 +441,15 @@ export function createSoundEngine() {
     sprayGain.connect(reverbSend);
     makeLoop(pinkBuf, sprayFilter);
 
-    typhoonFilter = ctx.createBiquadFilter();
-    typhoonFilter.type = 'bandpass';
-    typhoonFilter.frequency.value = 460;
-    typhoonFilter.Q.value = 5.4;
-    typhoonGain = ctx.createGain();
-    typhoonGain.gain.value = 0;
-    typhoonFilter.connect(typhoonGain);
-    typhoonGain.connect(dryBus);
-    makeLoop(pinkBuf, typhoonFilter);
+    gustFilter = ctx.createBiquadFilter();
+    gustFilter.type = 'bandpass';
+    gustFilter.frequency.value = 460;
+    gustFilter.Q.value = 5.4;
+    gustGain = ctx.createGain();
+    gustGain.gain.value = 0;
+    gustFilter.connect(gustGain);
+    gustGain.connect(dryBus);
+    makeLoop(pinkBuf, gustFilter);
 
     snowFilter = ctx.createBiquadFilter();
     snowFilter.type = 'lowpass';
@@ -483,23 +461,21 @@ export function createSoundEngine() {
     snowGain.connect(dryBus);
     makeLoop(brownBuf, snowFilter);
 
-    // 3. Urban cruise synth radio bus (warm low-pass + ducking + master switch)
-    const radioWarmth = ctx.createBiquadFilter();
-    radioWarmth.type = 'lowpass';
-    radioWarmth.frequency.value = 3400;
-    radioWarmth.Q.value = 0.55;
-
-    radioBus = ctx.createGain();
-    radioBus.gain.value = 1;
     radioDuckGain = ctx.createGain();
     radioDuckGain.gain.value = 1;
     radioMasterGain = ctx.createGain();
     radioMasterGain.gain.value = 0;
+    radioVolGain = ctx.createGain();
+    radioVolGain.gain.value = radio.volume;
+    radioAnalyser = ctx.createAnalyser();
+    radioAnalyser.fftSize = 64;
+    mediaSource = ctx.createMediaElementSource(radio.audio);
 
-    radioBus.connect(radioWarmth);
-    radioWarmth.connect(radioDuckGain);
-    radioDuckGain.connect(radioMasterGain);
-    radioMasterGain.connect(masterGain);
+    mediaSource.connect(radioDuckGain);
+    radioDuckGain.connect(radioVolGain);
+    radioVolGain.connect(radioAnalyser);
+    radioAnalyser.connect(radioMasterGain);
+    radioMasterGain.connect(compressor);
 
     ctx.onstatechange = () => {
       if (!ctx || disposed) return;
@@ -541,7 +517,7 @@ export function createSoundEngine() {
   }
 
   function canEmit() {
-    return !!(ctx && audioUnlocked && !audioMuted && !paused && !disposed);
+    return !!(ctx && audioUnlocked && !audioMuted && !paused && !tabHidden && !disposed);
   }
 
   function triggerWheelThump(atTime, isRear, intensity) {
@@ -596,125 +572,6 @@ export function createSoundEngine() {
     g.connect(engineBus);
     osc.start(now);
     osc.stop(now + 0.072);
-  }
-
-  // --- Radio step synthesis (warm, restrained urban Lo-Fi / Synthwave) ---
-  function scheduleRadioStep(stepIndex, when) {
-    const bar = (stepIndex >> 4) & 3;
-    const beatStep = stepIndex & 15;
-
-    // Electric piano / lush pad on bar downbeat and gentle syncopated swell
-    if (beatStep === 0 || beatStep === 10) {
-      const chord = RADIO_CHORDS[bar];
-      const dur = beatStep === 0 ? RADIO_STEP_SEC * 11 : RADIO_STEP_SEC * 5.5;
-      const peak = beatStep === 0 ? 0.058 : 0.036;
-      for (let i = 0; i < chord.length; i++) {
-        const osc = ctx.createOscillator();
-        const g = ctx.createGain();
-        osc.type = i % 2 === 0 ? 'triangle' : 'sine';
-        osc.frequency.setValueAtTime(chord[i], when);
-        g.gain.setValueAtTime(0.0001, when);
-        g.gain.linearRampToValueAtTime(peak, when + 0.035);
-        g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
-        osc.connect(g);
-        g.connect(radioBus);
-        osc.start(when);
-        osc.stop(when + dur + 0.02);
-      }
-    }
-
-    // Deep mellow bass pulse
-    if (beatStep === 0 || beatStep === 6 || beatStep === 8 || beatStep === 12) {
-      const root = RADIO_BASS[bar];
-      const freq = beatStep === 12 ? root * 1.12246 : root;
-      const dur = beatStep === 6 ? RADIO_STEP_SEC * 1.8 : RADIO_STEP_SEC * 3.4;
-      const osc = ctx.createOscillator();
-      const lp = ctx.createBiquadFilter();
-      const g = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, when);
-      lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(240, when);
-      g.gain.setValueAtTime(0.0001, when);
-      g.gain.linearRampToValueAtTime(0.22, when + 0.015);
-      g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
-      osc.connect(lp);
-      lp.connect(g);
-      g.connect(radioBus);
-      osc.start(when);
-      osc.stop(when + dur + 0.02);
-    }
-
-    // Soft muted Lo-Fi kick
-    if (beatStep === 0 || beatStep === 8 || beatStep === 10) {
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(112, when);
-      osc.frequency.exponentialRampToValueAtTime(42, when + 0.11);
-      const amp = beatStep === 10 ? 0.14 : 0.21;
-      g.gain.setValueAtTime(0.0001, when);
-      g.gain.linearRampToValueAtTime(amp, when + 0.005);
-      g.gain.exponentialRampToValueAtTime(0.0001, when + 0.14);
-      osc.connect(g);
-      g.connect(radioBus);
-      osc.start(when);
-      osc.stop(when + 0.15);
-    }
-
-    // Soft snare/brush backbeat
-    if (beatStep === 4 || beatStep === 12) {
-      const src = ctx.createBufferSource();
-      src.buffer = pinkBuf;
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(1250, when);
-      bp.Q.value = 1.2;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, when);
-      g.gain.linearRampToValueAtTime(0.09, when + 0.005);
-      g.gain.exponentialRampToValueAtTime(0.0001, when + 0.095);
-      src.connect(bp);
-      bp.connect(g);
-      g.connect(radioBus);
-      src.start(when, (stepIndex * 0.19) % 2.4, 0.11);
-    }
-
-    // Gentle closed hi-hat groove
-    if ((beatStep & 1) === 0 || beatStep === 15) {
-      const src = ctx.createBufferSource();
-      src.buffer = whiteBuf;
-      const hp = ctx.createBiquadFilter();
-      hp.type = 'highpass';
-      hp.frequency.setValueAtTime(6200, when);
-      const g = ctx.createGain();
-      const amp = beatStep % 4 === 2 ? 0.042 : 0.022;
-      g.gain.setValueAtTime(0.0001, when);
-      g.gain.linearRampToValueAtTime(amp, when + 0.002);
-      g.gain.exponentialRampToValueAtTime(0.0001, when + 0.032);
-      src.connect(hp);
-      hp.connect(g);
-      g.connect(radioBus);
-      src.start(when, (stepIndex * 0.11) % 2.6, 0.04);
-    }
-
-    // Occasional clean pentatonic arpeggio sparkle
-    const arpFreq = RADIO_ARP[stepIndex & 63];
-    if (arpFreq > 0) {
-      const osc = ctx.createOscillator();
-      const pan = makePanner(ctx, (stepIndex & 2) ? 0.35 : -0.35);
-      const g = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(arpFreq, when);
-      g.gain.setValueAtTime(0.0001, when);
-      g.gain.linearRampToValueAtTime(0.048, when + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0001, when + 0.42);
-      osc.connect(g);
-      g.connect(pan);
-      pan.connect(radioBus);
-      osc.start(when);
-      osc.stop(when + 0.44);
-    }
   }
 
   function updateGearAndRpm(speedKmh, throttle, braking, crashing) {
@@ -848,8 +705,9 @@ export function createSoundEngine() {
     const windVal = clamp(w.wind || 0, 0, 1);
     const rainVal = clamp(w.rain || 0, 0, 1);
     const wetVal = clamp(w.wet || 0, 0, 1);
-    const typhoonVal = clamp(w.typhoon || 0, 0, 1);
     const snowVal = clamp(w.snow || 0, 0, 1);
+    const thunderVal = clamp(w.thunder || 0, 0, 1);
+    const gustVal = Math.max(thunderVal, snowVal * windVal);
     const gust = 0.5 + 0.5 * Math.sin(simClock * 0.72 + Math.sin(simClock * 0.27));
 
     const windIntensity = clamp(speedNorm * 0.78 + windVal * 0.52, 0, 1.25);
@@ -860,34 +718,37 @@ export function createSoundEngine() {
     );
     windGain.gain.setTargetAtTime((0.018 + windIntensity * 0.135) * exposure, now, 0.12);
 
-    rainFilter.frequency.setTargetAtTime((1650 + rainVal * 650 + windVal * 380) * exposure, now, 0.14);
-    rainGain.gain.setTargetAtTime(rainVal * (0.095 + windVal * 0.04) * exposure, now, 0.14);
+    const downpour = thunderVal * (0.76 + 0.24 * gust);
+    rainFilter.frequency.setTargetAtTime((1450 + rainVal * 780 + windVal * 380 + downpour * 2450) * exposure, now, 0.14);
+    rainGain.gain.setTargetAtTime(rainVal * (0.083 + windVal * 0.04 + downpour * 0.055) * exposure, now, 0.14);
 
     const sprayAmount = crashing ? 0 : wetVal * clamp(speedKmh / 150, 0, 1.15);
     sprayFilter.frequency.setTargetAtTime(860 + speedNorm * 1240, now, 0.1);
     sprayGain.gain.setTargetAtTime(sprayAmount * 0.115 * exposure, now, 0.1);
 
-    typhoonFilter.frequency.setTargetAtTime(340 + gust * 310 + speedNorm * 140, now, 0.18);
-    typhoonGain.gain.setTargetAtTime(typhoonVal * (0.055 + gust * 0.055) * exposure, now, 0.16);
+    gustFilter.frequency.setTargetAtTime(340 + gust * (310 + 250 * thunderVal) + speedNorm * 140, now, 0.18);
+    gustGain.gain.setTargetAtTime(gustVal * (0.062 + gust * (0.068 + thunderVal * 0.05)) * exposure, now, 0.16);
 
-    snowFilter.frequency.setTargetAtTime(220 + windVal * 180 + gust * 70, now, 0.18);
-    snowGain.gain.setTargetAtTime(snowVal * (0.085 + gust * 0.035) * exposure, now, 0.16);
+    snowFilter.frequency.setTargetAtTime(370 + windVal * 350 + gust * 440 + speedNorm * 190, now, 0.18);
+    snowGain.gain.setTargetAtTime(snowVal * (0.093 + gust * 0.057) * exposure, now, 0.16);
 
-    // 4. Radio ducking recovery & lookahead step sequencer
-    if (now >= radioDuckUntil) {
+  }
+
+  // Audio time keeps advancing while driving is frozen for a player preview.
+  function tickRadio() {
+    if (!ctx || disposed) return spectrum;
+    const now = ctx.currentTime;
+    if (radioDuckUntil && now >= radioDuckUntil) {
       radioDuckGain.gain.setTargetAtTime(1.0, now, 0.28);
+      radioDuckUntil = 0;
     }
 
-    if (radioEnabled && audioUnlocked && !audioMuted && !paused) {
-      if (nextRadioTime <= 0 || now - nextRadioTime > 0.35) {
-        nextRadioTime = now + 0.04;
-      }
-      while (nextRadioTime < now + RADIO_LOOKAHEAD) {
-        scheduleRadioStep(radioStep, nextRadioTime);
-        radioStep = (radioStep + 1) & 63;
-        nextRadioTime += RADIO_STEP_SEC;
-      }
+    if (radioActive && radio.volume > 0 && !radio.audio.paused) {
+      radioAnalyser.getByteFrequencyData(spectrum);
+    } else {
+      for (let i = 0; i < spectrum.length; i++) spectrum[i] *= .8;
     }
+    return spectrum;
   }
 
   function playThunder(zone = 1) {
@@ -1152,17 +1013,10 @@ export function createSoundEngine() {
     return audioMuted;
   }
 
-  function setRadioEnabled(enabled) {
-    radioEnabled = !!enabled;
-    syncRadioGain();
-  }
-
-  function isRadioEnabled() {
-    return radioEnabled;
-  }
-
-  function setPaused(value) {
+  function setPaused(value, preview = false, hidden = false) {
     paused = !!value;
+    radioPreview = preview;
+    tabHidden = hidden;
     if (paused && ctx && burnBus && !disposed) burnBus.gain.setTargetAtTime(0, ctx.currentTime, .015);
     syncMasterGain();
     syncRadioGain();
@@ -1171,7 +1025,9 @@ export function createSoundEngine() {
   function getState(out = {}) {
     out.audioUnlocked = audioUnlocked;
     out.audioMuted = audioMuted;
-    out.radioEnabled = radioEnabled;
+    out.radioEnabled = radio.enabled;
+    out.radioPreview = radioPreview;
+    out.radioVolume = radio.volume;
     out.gear = gear;
     out.rpmNorm = rpmNorm;
     return out;
@@ -1181,7 +1037,9 @@ export function createSoundEngine() {
     if (disposed) return;
     disposed = true;
     audioUnlocked = false;
-    radioEnabled = false;
+    unsubscribeRadio();
+    radio.setAllowed(false);
+    for (const node of [mediaSource, radioDuckGain, radioVolGain, radioAnalyser, radioMasterGain]) node?.disconnect();
     for (let i = 0; i < loopingSources.length; i++) {
       try {
         loopingSources[i].stop();
@@ -1199,6 +1057,7 @@ export function createSoundEngine() {
     }
     if (ctx) {
       const closing = ctx;
+      closing.onstatechange = null;
       ctx = null;
       try {
         const p = closing.close();
@@ -1211,8 +1070,7 @@ export function createSoundEngine() {
     unlock,
     setMuted,
     isMuted,
-    setRadioEnabled,
-    isRadioEnabled,
+    tickRadio,
     setPaused,
     update,
     playThunder,

@@ -228,7 +228,19 @@
       </div>
       <div class="tools audio-tools">
         <button id="mute" type="button" data-title="开关音效" aria-pressed="true">音效 <kbd data-keys="mute"></kbd></button>
-        <button id="radio" type="button" data-title="开关都市巡航电台" aria-pressed="false">电台 <kbd data-keys="radio"></kbd></button>
+        <button id="radio" type="button" data-title="开关 FM 97.4 车载音乐" aria-pressed="false">电台 <kbd data-keys="radio"></kbd></button>
+      </div>
+      <div id="radioMiniBar" role="group" aria-label="FM 97.4 迷你播放器">
+        <div class="radio-mini-readout">
+          <b id="radioMiniTitle">国际歌 - 唐朝 [侵删，仅供欣赏]</b>
+          <span class="radio-spectrum" data-spectrum="6" aria-hidden="true"></span>
+        </div>
+        <div class="radio-mini-controls">
+          <button type="button" data-radio-control="prev" aria-label="上一首">⏮</button>
+          <button type="button" data-radio-control="play" aria-label="播放">▶</button>
+          <button type="button" data-radio-control="next" aria-label="下一首">⏭</button>
+          <button id="openRadioPlaylist" type="button" aria-haspopup="dialog" aria-controls="radioModal">歌单/导入</button>
+        </div>
       </div>
       <div class="tools run-tools">
         <button id="mode" type="button" data-title="切换驾驶模式" aria-label="挑战模式" aria-pressed="false">
@@ -383,8 +395,9 @@
       </div>
       <div id="systemSettings" class="book-page" hidden>
         <button id="pauseMute" type="button">全局音效</button>
-        <button id="pauseRadio" type="button">都市电台</button>
+        <button id="pauseRadio" type="button">车载电台</button>
         <button id="pauseFullscreen" type="button">全屏显示</button>
+        <button id="pauseQuality" type="button" aria-pressed="true">画面品质 <small id="qualityLabel">高</small></button>
         <button id="openKeybinds" type="button" aria-haspopup="dialog" aria-controls="keybindModal">
           <svg viewBox="0 0 32 22" aria-hidden="true">
             <rect x="1.5" y="1.5" width="29" height="19" rx="3" fill="var(--paper)"/>
@@ -392,6 +405,49 @@
           </svg>
           按键设置 <small>换绑键位</small>
         </button>
+        <button id="openRadioPlayer" type="button" aria-haspopup="dialog" aria-controls="radioModal">车载播放器</button>
+      </div>
+    </dialog>
+
+    <dialog id="radioModal" class="atlas-panel" aria-labelledby="radioTitle">
+      <svg class="splash" aria-hidden="true"><use href="#spray"/></svg>
+      <div class="atlas-heading">
+        <div><small>CAR AUDIO // PLAYER</small><h2 id="radioTitle">车载音乐播放器</h2></div>
+        <button type="button" id="closeRadio" class="atlas-resume" autofocus>返回 <kbd>ESC</kbd></button>
+      </div>
+      <div class="radio-layout">
+        <section class="radio-deck" aria-label="正在播放">
+          <div class="radio-now">
+            <div class="radio-vinyl" aria-hidden="true"></div>
+            <div class="radio-track">
+              <h3 id="radioTrackTitle">国际歌 - 唐朝 [侵删，仅供欣赏]</h3>
+              <span id="radioSource">默认内置</span> <small>FM 97.4</small>
+              <span class="radio-spectrum" data-spectrum="12" aria-hidden="true"></span>
+            </div>
+          </div>
+          <div class="radio-timeline">
+            <input id="radioProgress" type="range" min="0" max="0" step="0.1" value="0" aria-label="播放进度" disabled>
+            <span id="radioTime">00:00 / 00:00</span>
+          </div>
+          <div class="radio-transport">
+            <button type="button" data-radio-control="prev">上一首</button>
+            <button type="button" data-radio-control="play" aria-label="播放">▶ 播放</button>
+            <button type="button" data-radio-control="next">下一首</button>
+          </div>
+          <div class="radio-mix">
+            <button id="radioLoop" type="button" aria-label="切换循环模式：列表循环">列表循环</button>
+            <label for="radioVolume">音量 <output id="radioVolumeValue" for="radioVolume">80%</output></label>
+            <input id="radioVolume" type="range" min="0" max="100" value="80">
+          </div>
+        </section>
+        <section class="radio-library" aria-labelledby="radioLibraryTitle">
+          <button id="importRadioFiles" type="button">+ 导入本地 MP3</button>
+          <input id="radioFiles" type="file" accept=".mp3,audio/mpeg,audio/*" multiple hidden>
+          <p class="radio-import-hint">支持多选或直接拖拽 MP3 音频文件到此窗口 · 仅存于本机浏览器</p>
+          <p id="radioStatus" role="status"></p>
+          <h3 id="radioLibraryTitle">播放列表 <span id="radioTrackCount">01</span></h3>
+          <ol id="radioPlaylist" aria-label="播放列表"></ol>
+        </section>
       </div>
     </dialog>
 
@@ -418,7 +474,7 @@
           <button type="button" data-keybind="mode"><span>切换模式</span><kbd></kbd></button>
           <button type="button" data-keybind="pause"><span>快捷暂停</span><kbd></kbd></button>
           <button type="button" data-keybind="mute"><span>开关音效</span><kbd></kbd></button>
-          <button type="button" data-keybind="radio"><span>都市电台</span><kbd></kbd></button>
+          <button type="button" data-keybind="radio"><span>车载电台</span><kbd></kbd></button>
           <button type="button" data-keybind="fullscreen"><span>全屏显示</span><kbd></kbd></button>
         </section>
       </div>

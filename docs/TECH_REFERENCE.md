@@ -2,7 +2,7 @@
 
 [运行与打包](../README.md) · [玩法规则](../PLAN.md) · [工程守则](../AGENTS.md)
 
-3D 版使用 Three.js、Vite、ES Modules、WebGL2 / GLSL ES 3.00 和 WebAudio。依赖及命令见 [package.json](../package.json)。模型、纹理与声音由项目代码生成，文档图片只供对照。
+3D 版使用 Three.js、Vite、ES Modules、WebGL2 / GLSL ES 3.00 和 WebAudio。依赖及命令见 [package.json](../package.json)。模型、纹理和驾驶音效由项目代码生成，车载音乐使用本地音频，文档图片只供对照。
 
 ## 从哪里改
 
@@ -10,7 +10,7 @@
 | --- | --- |
 | 主循环与驾驶 | [main.js](../src/main.js) 管理固定步进、相机、车道、避让、超载、计分及结算；[traffic.js](../src/entities/traffic.js) 管理车池和道路占用；[explosion.js](../src/entities/explosion.js) 处理碰撞表现 |
 | 界面与输入 | [index.html](../index.html) 提供页面结构；[hud.js](../src/ui/hud.js) 管理菜单、键帽和输入；[swipeSteer.js](../src/ui/swipeSteer.js) 识别滑动；[keybinds.js](../src/config/keybinds.js) 管理改键。先加载 [界面基础样式](../src/ui/styles.css)，再加载 [安全提示与菜单样式](../src/styles.css) |
-| 天气与声音 | [weather.js](../src/config/weather.js) 插值天气参数；[skyWeather.js](../src/world/skyWeather.js) 生成天空、闪电和降水；[soundEngine.js](../src/audio/soundEngine.js) 合成引擎、环境、反馈音和电台 |
+| 天气与声音 | [weather.js](../src/config/weather.js) 插值天气参数；[skyWeather.js](../src/world/skyWeather.js) 生成天空、闪电和降水；[soundEngine.js](../src/audio/soundEngine.js) 合成引擎、环境、反馈音，混合车载音乐 |
 | 经典版与容器 | [classic-2d.html](../public/classic-2d.html) 是独立页面，保留原游戏代码。暂停、全屏与跳转适配放在 `<!-- Highway Atlas: standalone pause menu -->` 标记之后。两页通过 [container.js](../src/platform/container.js) 适配 Toy 沉浸模式和安全区 |
 
 ## 模拟、车流与路线
@@ -42,13 +42,34 @@
 | RT1 · `RGBA8` | R：部件 ID，天空与远景为 0；G：湿润反射权重；B：画意滤波豁免标记，也参与速度线可见度计算；A：主角锐利保护，1 表示完全保护。当前没有 Kuwahara 滤波开关 |
 | 深度 · `DEPTH_COMPONENT24` | `UnsignedIntType`，用于还原深度、判断描边遮挡、湿路反射和特效遮挡 |
 
-1. 主场景写入 MRT。`stylize` 结合部件 ID 和深度绘制暖暗墨线，并计算湿路屏幕空间反射。
-2. 尾焰、雨雪、光晕等在独立 `fxScene` 中读取场景深度，叠加到单颜色目标，避免污染 RT1。
-3. Bloom 在提取前用有限范围比较过滤 NaN / Inf，再限幅、逐级降采样和上采样。`composite` 合成速度线、径向模糊、色散与色调映射，最后执行 FXAA。
+### V2.6 光影与合成顺序
+
+1. 双级联 CSM 将近、远两张阴影图放在同一张 2048×1024 深度图集（Atlas）中。主场景结合流动云影和最多 12 盏动态局部光写入 MRT。楼窗以视线与室内盒的五个面求交，生成有视差的 3D 内透，不为每间房间创建几何体。
+2. 高档用半分辨率 GTAO 和 4 步短距接触阴影生成遮蔽，经横、竖两次深度双边滤波。体积丁达尔光束在宽高各 1/4 的目标上向太阳投影采样深度，利用楼体、桥塔和拉索遮挡形成明暗条纹。晨雾在桥面下方与远景聚集，保留中近景剪影。
+3. `stylize` 结合部件 ID 和深度绘制暖暗墨线。湿路 SSR 步进命中后做二分精化，按射线传播距离与 `1 - 湿润度` 控制 5 点纵向采样间距。轮边接触处保持锐利，远处倒影逐渐拉长；雷暴雨水波扰动也随距离增强。
+4. 尾焰、雨雪、光晕等在独立 `fxScene` 中读取场景深度，叠加到单颜色目标，避免污染 RT1。Bloom 提取前过滤 NaN / Inf 并限幅，再逐级降采样和上采样。
+5. `composite` 合成光束、速度线、径向模糊与色散。光束在近处行车道衰减并限幅。ACES 色调映射前乘曝光倍率，最后执行 FXAA。瞳孔亮度在 60 Hz 模拟中跟踪天气和隧道遮蔽，暗适应时间常数 0.75 秒、明适应 0.65 秒。开局、瞬移和即时切天气将曝光复位到 1；暂停重绘不推进适应。
+
+### 画面品质
+
+| 项目 | 高 `high` | 标准 `standard` |
+| --- | --- | --- |
+| 光束步数 / SSR 步数 / 二分次数 | 16 / 28 / 4 | 10 / 16 / 2 |
+| GTAO 与接触阴影 | 计算及两次滤波 | 跳过三个 Pass，绑定 1×1 白纹理 |
+| 远级联常规刷新间隔 | 2 帧 | 4 帧 |
+| 粒子池有效上限 / 像素比上限 | 100% / 1.5 | 60% / 1.25 |
+
+「系统设置 → 画面品质」将选择保存在本地 `highway-atlas-quality-v1`，不参与云同步。没有合法存档时，无悬停的粗指针设备或宽度 ≤ 900 px 的窗口默认标准，其余默认高。`?debug=1` 总以高档启动，不读写该键。
 
 Windows ANGLE 下，动态分支或循环内对单层渲染目标使用 `textureLod(..., 0.0)`。建筑窗格用 `fwidth()` 抑制远景闪烁。[纹理生成](../src/graphics/textures.js) 复用路面、路牌和街头图集。热循环复用向量、矩阵和颜色对象；区块或管线释放时对不再复用的几何、材质、纹理和渲染目标调用 `.dispose()`。
 
 [骑手与机车](../src/entities/pelicanBike.js) 和 [劳斯鸡套装](../src/entities/laosji.js) 共用双管挂点，切装时复用资源并互斥显示尾焰。第一人称隐藏遮挡视线的部件和拖尾，玻璃与边框共用 `glassScale` 和 `glassOffset`。参见[尾焰与风挡对照图](./laosji-comparison.webp)。
+
+## FM 97.4 车载音乐
+
+`main.js` 静态导入 `src/assets/audio/internationale.mp3`（唯一内置曲《国际歌 - 唐朝 [侵删，仅供欣赏]》），把 Vite 生成的 URL 传给 [radioPlayer.js](../src/audio/radioPlayer.js)。单个 `HTMLAudioElement` 流式播放，媒体源经 `radioDuckGain → radioVolGain → radioAnalyser → radioMasterGain → compressor`，不经过驾驶音效总线或低通。撞车压低音乐后淡回；64 点 FFT 复用 32 字节频谱缓冲。弹窗暂停模拟并单独放行音乐，普通暂停、静音和后台均暂停媒体。
+
+选择或拖入本地音频后逐首检查元数据，首个有效文件自动播放。IndexedDB `highway-atlas-radio-db-v1` 的 `tracks` 存储 Blob、文件名、标题与添加时间；`localStorage` 的 `highway-atlas-radio-prefs-v1` 保存音量和循环模式。写入失败提示并保留会话播放，不上传音频。删除与销毁时释放对象 URL。`?debug=1` 的播放器只使用内存，`getRadioState()` 可检查歌单和播放状态。
 
 ## 存档与同步
 
@@ -61,7 +82,7 @@ Windows ANGLE 下，动态分支或循环内对单层渲染目标使用 `texture
 在项目根目录运行，分别覆盖路线、触控、车流、个人纪录与 Toy 容器：
 
 ```sh
-node --test tests/route.test.mjs tests/swipe.test.mjs tests/traffic.test.mjs tests/toy.test.mjs
+node --test tests/route.test.mjs tests/swipe.test.mjs tests/traffic.test.mjs tests/toy.test.mjs tests/radio.test.mjs
 npm run build
 ```
 
@@ -76,6 +97,9 @@ d.setCameraPreset(3);
 d.teleport(700);
 d.step(1 / 60);
 console.log(d.getState(), d.samplePixels());
+d.setQuality('standard');
+console.log(d.getState().qualityTier, d.getState().exposure);
+d.setQuality('high');
 ```
 
 - 检查 `sectionTheme`、`shelter`、`seamMaxError` 和 `recenterCount`。`trafficSnapshot` 中 `relS > 0` 才是前车；`activeTraffic` 还包括尚未回收的后车。`step()` 在暂停时也能推进模拟。

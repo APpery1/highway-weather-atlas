@@ -11,14 +11,26 @@ import { createTrafficSystem, sweptOverlap } from './entities/traffic.js';
 import { createExplosionSystem, CRASH_TIME } from './entities/explosion.js';
 import { createViaductSystem } from './world/viaduct.js';
 import { createCityscapeSystem } from './world/cityscape.js';
-import { LANE_COUNT, laneOffset, sampleLane, sampleTrack, roadCrown, getShelterAmount } from './world/trackMath.js';
+import { CHUNK_LENGTH, ROUTE_CHUNKS, TUNNEL, RAMP, LANE_COUNT, laneOffset, sampleLane, sampleTrack, roadCrown, getShelterAmount } from './world/trackMath.js';
 import { createSoundEngine } from './audio/soundEngine.js';
+import { createRadioPlayer } from './audio/radioPlayer.js';
+import defaultTrackUrl from './assets/audio/internationale.mp3';
 import { createCloud } from './platform/toy.js';
 import { createHUD } from './ui/hud.js';
 
 const $ = id => document.getElementById(id);
 const isLocalHost = /^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)$/.test(location.hostname) || location.protocol === 'file:';
-const debug = isLocalHost && new URLSearchParams(location.search).get('debug') === '1';
+const debugRequested = new URLSearchParams(location.search).get('debug') === '1';
+const debug = isLocalHost && debugRequested;
+const QUALITY_KEY = 'highway-atlas-quality-v1';
+function initialQuality() {
+  if (debug) return 'high';
+  try {
+    const saved = localStorage.getItem(QUALITY_KEY);
+    if (saved === 'high' || saved === 'standard') return saved;
+  } catch { /* Storage may be disabled in an embedded game. */ }
+  return window.matchMedia('(hover: none) and (pointer: coarse), (max-width: 900px)').matches ? 'standard' : 'high';
+}
 const sdk = window.toy;
 const abort = new AbortController();
 const on = (el, name, fn) => el.addEventListener(name, fn, { signal: abort.signal });
@@ -49,12 +61,15 @@ function boot() {
   const machine = createWeatherMachine(), s = machine.state;
   const camera = new T.PerspectiveCamera(48, 1, u.uClip.value.x, u.uClip.value.y);
   const pipeline = createPipeline(renderer, u), sky = createSkyWeather(renderer, scene, fx, u);
+  let qualityTier = initialQuality();
+  applyQuality();
   const textures = createRoadTextures(renderer), viaduct = createViaductSystem(scene, fx, u, textures);
   const cityTextures = createCityTextures(renderer), cityscape = createCityscapeSystem(scene, fx, u, cityTextures);
   const bike = createPelicanBike(scene, fx, u);
   const traffic = createTrafficSystem(scene, fx, u), explosion = createExplosionSystem(scene, fx, u);
-  const sound = createSoundEngine();
-  sound.setPaused(true);
+  const radio = createRadioPlayer({ defaultTrackUrl, debug: debugRequested });
+  const sound = createSoundEngine(radio);
+  sound.setPaused(true, false, document.hidden);
 
   const shots = [
     { eye: [.95, 2.05, 5.15], focus: [-.08, 1.32, -8.5], fov: 48, maxFov: 66, odFov: 75, drop: .22, label: '追尾纵深' },
@@ -66,9 +81,9 @@ function boot() {
 
   const painterly = false;
   let titleOpen = true, titleTransition = 1, titleRemaining = 0, runOriginS = 0;
-  let rotateBlocked = false, garageOpen = false;
+  let rotateBlocked = false, garageOpen = false, radioModalOpen = false;
   let previewWidth = 1, previewHeight = 1;
-  let preset = 0, speed = TITLE_SPEED, paused = false, tabHidden = false, time = 0, yaw = 0, pitch = 0, fps = 0;
+  let preset = 0, speed = TITLE_SPEED, paused = false, tabHidden = document.hidden, time = 0, yaw = 0, pitch = 0, fps = 0;
   let distanceS = 0, lane = 1, targetLane = 1, laneVelocity = 0, lean = 0, steer = 0, braking = false, throttling = false, shotSide = 1;
   let steerHoldDir = 0, steerHoldTime = 0, lastLaneSound = -Infinity;
   let previousS = distanceS, previousLane = lane, previousLean = lean, previousSteer = steer;
@@ -91,6 +106,9 @@ function boot() {
   let last = 0, accumulator = 0, frameId = 0, hudTime = -1, dirty = true, ticked = false;
   const stepSize = 1 / 60, maxLean = T.MathUtils.degToRad(22);
   const track = sampleLane(distanceS, lane), view = sampleLane(distanceS, lane);
+  let adaptedLuma = environmentLuma();
+  const darkRate = 1 - Math.exp(-stepSize / .75), lightRate = 1 - Math.exp(-stepSize / .65);
+  const exposureRate = 1 - Math.exp(-stepSize / .08);
   const cameraFrame = sampleTrack(0), cameraDelta = new T.Vector3();
   const origin = u.uOriginOffset.value, delta = new T.Vector3(), focus = new T.Vector3();
 
@@ -110,6 +128,7 @@ function boot() {
     cameraPreset: preset
   };
   const hudView = {
+    qualityTier,
     weatherKey: s.weatherKey,
     weatherDescription: s.description,
     transitioning: s.transitioning,
@@ -171,7 +190,42 @@ function boot() {
     audioFrame.cameraPreset = preset;
   }
 
-  function setWeather(key, instant = false) { machine.setWeather(key, instant); dirty = true; }
+  function applyQuality() {
+    pipeline.setQuality(qualityTier);
+    sky.setQualityScale(qualityTier === 'standard' ? .6 : 1);
+  }
+  function setQuality(tier) {
+    if (tier !== 'high' && tier !== 'standard') throw new RangeError('未知画面品质');
+    if (qualityTier === tier) return;
+    qualityTier = tier;
+    applyQuality();
+    resize();
+    syncHud();
+    if (!debug) {
+      try { localStorage.setItem(QUALITY_KEY, tier); } catch { /* Keep the session choice. */ }
+    }
+  }
+  function environmentLuma() {
+    const daylight = .78 * Math.max(s.day, s.sunsetAmount * .72) + .14 * s.snowCover;
+    return clamp(.18 + daylight * (1 - .84 * track.shelter), .15, 1);
+  }
+  function resetEyeAdapt() {
+    adaptedLuma = environmentLuma();
+    u.uExposure.value = 1;
+  }
+  function eyeAdapt() {
+    const envLuma = environmentLuma();
+    adaptedLuma += (envLuma - adaptedLuma) * (envLuma < adaptedLuma ? darkRate : lightRate);
+    const targetExposure = clamp(Math.pow(envLuma / Math.max(adaptedLuma, .12), .34), .76, 1.32);
+    // Dampen the bright overshoot and ease the small interior lift in with the pupil.
+    const response = 1 + (targetExposure - 1) * (targetExposure > 1 ? .78 : 1) + .055 * track.shelter;
+    u.uExposure.value += (response - u.uExposure.value) * exposureRate;
+  }
+  function setWeather(key, instant = false) {
+    machine.setWeather(key, instant);
+    if (instant) resetEyeAdapt();
+    dirty = true;
+  }
   function setPainterly() { /* Legacy debug calls no longer change the render path. */ }
   function isAtCurrentCap() {
     return !crashing && !challengeGameOver && speed >= currentMaxSpeed - 1;
@@ -181,7 +235,7 @@ function boot() {
   }
   function scoreMultiplier() { return gameMode === 'challenge' && isOverloadExtreme() ? 2 : 1; }
   function canDrive() {
-    return !titleOpen && !titleRemaining && !paused && !tabHidden && !rotateBlocked &&
+    return !titleOpen && !titleRemaining && !paused && !radioModalOpen && !tabHidden && !rotateBlocked &&
       !crashing && !challengeGameOver && !hud.isPauseMenuOpen() && !hud.isGuideOpen();
   }
   function setOverloadBrake(active) {
@@ -309,12 +363,10 @@ function boot() {
     sound.setMuted(next);
     notify(next ? '音效已静音' : '音效已开启', 1.2);
   }
-  function setRadioEnabled(enabled) { sound.setRadioEnabled(!!enabled); dirty = true; }
+  function setRadioEnabled(enabled) { radio.setEnabled(enabled); }
   function toggleRadio() {
-    if (!titleOpen) sound.unlock();
-    const next = !sound.isRadioEnabled();
-    sound.setRadioEnabled(next);
-    notify(next ? (sound.isMuted() ? '都市电台已开启（当前静音）' : '都市巡航电台 · 已开启') : '都市巡航电台 · 已关闭', 1.35);
+    if (!radio.enabled) sound.unlock();
+    setRadioEnabled(!radio.enabled);
   }
   function runDistanceS() { return titleOpen ? 0 : distanceS - runOriginS; }
 
@@ -328,6 +380,7 @@ function boot() {
     lane = targetLane = shotSide = 1; speed = initialSpeed;
     clearScore(); fovRelease = 0;
     traffic.reset(gameMode, distanceS); resetInterpolation(); syncTrack();
+    resetEyeAdapt();
     syncAudioFrame(); sound.update(0, audioFrame);
     dirty = true;
   }
@@ -338,6 +391,7 @@ function boot() {
     syncHud();
   }
   function setTitle(open, instant) {
+    hud.setRadioModalOpen(false);
     hud.setGarageModalOpen(false);
     if (hud.isPauseMenuOpen()) setPauseMenuOpen(false);
     hud.setGuideOpen(false);
@@ -405,8 +459,9 @@ function boot() {
     jointTime = -Infinity;
     runOriginS = 0;
     distanceS = metres; traffic.reset(gameMode, distanceS, lane); resetInterpolation(); syncTrack();
+    resetEyeAdapt();
     syncAudioFrame(); sound.update(0, audioFrame);
-    dirty = true; draw();
+    dirty = true; draw(1, true);
   }
   function resetSteerHold() {
     steerHoldDir = steerHoldTime = 0;
@@ -551,7 +606,7 @@ function boot() {
       } else last = performance.now();
       dirty = true;
     }
-    sound.setPaused(titleOpen || paused || tabHidden || rotateBlocked);
+    sound.setPaused(titleOpen || paused || rotateBlocked || radioModalOpen, radioModalOpen, tabHidden);
   }
   function pause(value) {
     jointTime = -Infinity;
@@ -608,7 +663,16 @@ function boot() {
   function setOutfit(id) { applyCustomization(customization.liveryId, customization.helmetSkinId, id); }
 
   const hud = createHUD({
-    sdk, getRuns: () => record.runs,
+    sdk, radio, getRuns: () => record.runs,
+    unlockRadio: sound.unlock,
+    onRadioModalChange(open) {
+      radioModalOpen = open;
+      jointTime = -Infinity;
+      braking = throttling = false;
+      last = performance.now(); accumulator = 0; resetInterpolation();
+      syncSuspension();
+      dirty = true;
+    },
     setLivery, setHelmetSkin, setOutfit,
     resetGarage() { applyCustomization('emerald', 'classic'); },
     onGarageChange(open) {
@@ -628,6 +692,7 @@ function boot() {
     triggerLightning() { trigger(); },
     toggleMute,
     toggleRadio,
+    toggleQuality() { setQuality(qualityTier === 'high' ? 'standard' : 'high'); },
     toggleMode,
     resetRun,
     setSpeed,
@@ -648,6 +713,9 @@ function boot() {
       notify(active ? '已进入全屏' : '已退出全屏', 1.2);
     }
   });
+  const unsubscribeRadio = radio.subscribe(() => {
+    if (hudView.radioEnabled !== radio.enabled) dirty = true;
+  });
 
   applyCustomization(customization.liveryId, customization.helmetSkinId, customization.outfitId, false);
 
@@ -662,6 +730,7 @@ function boot() {
 
   function syncHud() {
     sound.getState(hudView);
+    hudView.qualityTier = qualityTier;
     hudView.weatherKey = s.weatherKey;
     hudView.weatherDescription = s.description;
     hudView.transitioning = s.transitioning;
@@ -672,7 +741,7 @@ function boot() {
     hudView.settlementOpen = settlementOpen;
     hudView.crashRemaining = Math.max(0, CRASH_TIME - crashElapsed);
     hudView.invulnerability = invulnerability;
-    hudView.paused = paused;
+    hudView.paused = paused || radioModalOpen;
     hudView.speed = speed;
     hudView.distanceS = runDistanceS();
     hudView.sectionLabel = themeNames[track.zone] || '观景高架';
@@ -951,6 +1020,7 @@ function boot() {
     }
     advanceOverload();
     machine.update(stepSize);
+    eyeAdapt();
     sky.step(stepSize, s, speed);
 
     // Auto-detect rising lightning edge without touching skyWeather.js; ignore secondary fork re-flash
@@ -972,7 +1042,136 @@ function boot() {
     while (accumulator + 1e-10 >= stepSize) { tick(); accumulator -= stepSize; }
   }
 
-  function draw(alpha = 1) {
+  // Reuse four ordered candidates for both searches. Sample the track only for
+  // winners, never for each fixture in a tunnel or for already posed vehicles.
+  const lightSample = sampleTrack(0), lightVec = new T.Vector3();
+  const nearest = Array.from({ length: 4 }, () => ({
+    distance: Infinity, station: 0, x: 0, y: 0, radius: 0, color: null, power: 0, car: null
+  }));
+  const nearestCars = Array.from({ length: 4 }, () => ({ distance: Infinity, station: 0, car: null }));
+  const headWhite = new T.Color('#d8fff5'), fogGold = new T.Color('#ffca74');
+  const sodium = new T.Color('#ffd28a'), cyan = new T.Color('#62e8ff'), ice = new T.Color('#bfefff');
+  const neon = [new T.Color('#41deff'), new T.Color('#ff976a'), new T.Color('#ba71ff'), new T.Color('#3fffc5')];
+  function rankLight(distance) {
+    if (distance >= nearest[3].distance) return null;
+    const entry = nearest[3];
+    let i = 3;
+    while (i > 0 && distance < nearest[i-1].distance) {
+      nearest[i] = nearest[i-1]; i--;
+    }
+    nearest[i] = entry; entry.distance = distance;
+    return entry;
+  }
+  function fixture(metres, station, x, y, radius, color, power) {
+    const entry = rankLight(Math.abs(station - metres));
+    if (!entry) return;
+    entry.station = station; entry.x = x; entry.y = y;
+    entry.radius = radius; entry.color = color; entry.power = power;
+  }
+  function trackLight(station, x, y) {
+    sampleTrack(station, lightSample);
+    lightVec.copy(lightSample.pos).sub(origin).addScaledVector(lightSample.right, x).addScaledVector(lightSample.up, y);
+  }
+  function putLight(slot, radius, r, g, b, spec) {
+    u.uLocalPos.value[slot].set(lightVec.x, lightVec.y, lightVec.z, 1 / (radius * radius));
+    u.uLocalColor.value[slot].set(r, g, b, spec);
+    // High-water mark, not population: daylight can leave holes in the bank.
+    u.uLocalCount.value = slot + 1;
+  }
+  function putTint(slot, radius, color, power, spec) {
+    putLight(slot, radius, color.r * power, color.g * power, color.b * power, spec);
+  }
+  function collectLocalLights(metres, alpha) {
+    u.uLocalCount.value = 0;
+    for (let i = 0; i < 12; i++) u.uLocalPos.value[i].w = 0;
+    const sheltered = view.shelter > .25, mode = s.headlight;
+    if (mode !== 'daytime' || sheltered) {
+      const high = mode === 'high', fog = mode === 'fog' || mode === 'fog-low' || mode === 'low-fog';
+      lightVec.copy(view.pos).addScaledVector(view.tangent, high ? 7.4 : 5.5).addScaledVector(view.up, 1.05);
+      putTint(0, high ? 22 : 16, fog ? fogGold : headWhite, high ? 2.45 : 1.58, 1.04);
+    }
+    const fire = u.uOverload.value;
+    if (fire > .05) {
+      lightVec.copy(view.pos).addScaledVector(view.tangent, -1.3).addScaledVector(view.up, .75);
+      putLight(1, 13.5, 3.2 * fire, .52 * fire, .08 * fire, 1.4);
+    } else if (s.lamps > .25 || sheltered) {
+      lightVec.copy(view.pos).addScaledVector(view.up, .32);
+      putLight(1, 5.8, .08, .95, .82, .64);
+    }
+
+    // Search across section boundaries so the next portal lights lead the ride.
+    const chunk = Math.floor(metres / CHUNK_LENGTH);
+    for (let i = 0; i < 4; i++) nearest[i].distance = Infinity;
+    for (let id = chunk - 2; id <= chunk + 2; id++) {
+      const phase = T.MathUtils.euclideanModulo(id, ROUTE_CHUNKS), start = id * CHUNK_LENGTH;
+      if (phase >= TUNNEL.first && phase <= TUNNEL.last) {
+        for (let d = 4; d < CHUNK_LENGTH; d += 8) {
+          const tint = d % 16 === 4 ? cyan : ice;
+          fixture(metres, start + d, -4.9, 6.43, 15, tint, 6.4);
+          fixture(metres, start + d, 4.9, 6.43, 15, tint, 6.4);
+        }
+      } else if (phase >= RAMP.first && phase <= RAMP.last) {
+        for (let d = 10; d < CHUNK_LENGTH; d += 20) {
+          fixture(metres, start + d, -6.2, 7.2, 18, cyan, 7.2);
+          fixture(metres, start + d, 6.2, 7.2, 18, sodium, 7.2);
+        }
+      } else if (s.lamps > .08) {
+        fixture(metres, start + 26.8, phase % 2 ? 4.7 : -4.7, 7.3, 21, sodium, 9 * s.lamps);
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      const lamp = nearest[i];
+      if (lamp.distance === Infinity) break;
+      trackLight(lamp.station, lamp.x, lamp.y);
+      putTint(2 + i, lamp.radius, lamp.color, lamp.power, 1.16);
+      lamp.distance = Infinity;
+    }
+
+    const cars = traffic.slots;
+    for (let i = 0; i < 4; i++) { nearestCars[i].distance = Infinity; nearestCars[i].car = null; }
+    for (let i = 0; i < cars.length; i++) {
+      const v = cars[i];
+      if (!v.active) continue;
+      const station = T.MathUtils.lerp(v.prevS, v.s, alpha), rel = station - metres;
+      if (rel < -10 || rel > 42 || (!v.braking && s.lamps <= .25 && !sheltered && getShelterAmount(station) <= .25)) continue;
+      const distance = Math.abs(rel);
+      if (distance >= nearestCars[3].distance) continue;
+      let at = 3;
+      while (at > 0 && distance < nearestCars[at - 1].distance) {
+        nearestCars[at].distance = nearestCars[at - 1].distance;
+        nearestCars[at].station = nearestCars[at - 1].station;
+        nearestCars[at].car = nearestCars[at - 1].car;
+        at--;
+      }
+      nearestCars[at].distance = distance;
+      nearestCars[at].station = station;
+      nearestCars[at].car = v;
+    }
+    for (let i = 0; i < 4; i++) {
+      const entry = nearestCars[i];
+      if (entry.distance === Infinity) break;
+      const v = entry.car, front = !v.braking && entry.station < metres;
+      // traffic.present has already applied steering and the floating origin.
+      const z = v.spec.length * .5;
+      lightVec.set(0, .76, front ? -z - 2.8 : z + .22).applyQuaternion(v.car.quaternion).add(v.car.position);
+      if (v.braking) putLight(6 + i, 12.5, 2.6, .14, .08, 1.36);
+      else if (front) putLight(6 + i, 13, 1.42, 1.24, .94, .94);
+      else putLight(6 + i, 8.5, 1.05, .12, .09, .82);
+    }
+    if (s.lamps > .25) {
+      // Fixed centres, not camera-following fill. The squared window fades
+      // between neighbouring blocks and the two waterfront palettes.
+      const district = T.MathUtils.euclideanModulo(Math.floor(chunk / 2), 4);
+      const power = 18 * s.lamps * (1 - .88 * view.shelter);
+      for (let i = 0; i < 2; i++) {
+        const hue = (district + 1 - i) % 4;
+        trackLight((chunk + .5) * CHUNK_LENGTH, i ? 17 : -17, 6 + 2 * hue);
+        putTint(10 + i, 26, neon[hue], power, .78);
+      }
+    }
+  }
+
+  function draw(alpha = 1, forceShadows = false) {
     const metres = T.MathUtils.lerp(previousS, distanceS, alpha), laneNow = T.MathUtils.lerp(previousLane, lane, alpha);
     const roll = T.MathUtils.lerp(previousLean, lean, alpha), steerNow = T.MathUtils.lerp(previousSteer, steer, alpha);
     const { pos, tangent, right, up } = sampleLane(metres, laneNow, 0, view);
@@ -986,11 +1185,12 @@ function boot() {
     bike.setVisible(garageOpen || visible);
     const light = explosion.getFlashAmount();
     if (flashLevel !== light) { flashLevel = light; flash.style.opacity = String(light); }
+    sky.present(s);
     syncWeather(u, s, time, speed, overdrivePulse);
     if (!ticked) updateRider(0);
     ticked = false;
-    sky.present(s);
-    pipeline.render(scene, fx, camera, pos);
+    collectLocalLights(metres, alpha);
+    pipeline.render(scene, fx, camera, pos, tangent, forceShadows || (paused && dirty));
     if (debug) { for (let i = 0, e; (e = gl.getError()) !== gl.NO_ERROR && i < 16; i++) webglErrors++; }
     const now = performance.now();
     if (dirty || (!titleOpen && now - hudTime > (overloadTimer > 0 ? 35 : 140))) { syncHud(); hudTime = now; }
@@ -1000,21 +1200,22 @@ function boot() {
   function resize() {
     if (garageOpen) measurePreview();
     const w = Math.max(1, canvas.clientWidth), h = Math.max(1, canvas.clientHeight);
-    renderer.setPixelRatio(Math.min(Math.max(1, window.devicePixelRatio || 1), 1.5));
+    renderer.setPixelRatio(Math.min(Math.max(1, window.devicePixelRatio || 1), qualityTier === 'high' ? 1.5 : 1.25));
     renderer.setSize(w, h, false); camera.aspect = w / h;
     pipeline.resize(gl.drawingBufferWidth, gl.drawingBufferHeight); dirty = true;
   }
 
   function frame(now) {
     const elapsed = last ? Math.max(0, (now - last) / 1000) : 0; last = now;
-    advanceTitle(elapsed);
+    if (!radioModalOpen) advanceTitle(elapsed);
     // Only suspend real-time play; explicit debug steps still advance the simulation.
-    const suspended = paused || rotateBlocked || hud.isSafetyOpen();
+    const suspended = paused || radioModalOpen || rotateBlocked || hud.isSafetyOpen();
     if (!suspended) {
       if (elapsed > 0) fps = fps ? (fps * .91 + Math.min(240, 1 / elapsed) * .09) : 1 / elapsed;
       advance(Math.min(elapsed, .2));
     }
-    if (!suspended || dirty) draw(paused ? 1 : clamp(accumulator / stepSize, 0, 1));
+    if (!suspended || dirty) draw(suspended ? 1 : clamp(accumulator / stepSize, 0, 1));
+    hud.tickRadio(sound.tickRadio(), sound.isMuted() || tabHidden);
     frameId = requestAnimationFrame(frame);
   }
 
@@ -1032,15 +1233,17 @@ function boot() {
   function state() {
     const { activeChunks, recenterCount, seamMaxError, landmarkCount } = viaduct.getMetrics();
     const { tuck, sparkMode, headlightMode, wheelSpinRad, liveryId, helmetSkinId } = bike.getState();
-    const { audioUnlocked, audioMuted, radioEnabled, gear, rpmNorm } = sound.getState();
+    const { audioUnlocked, audioMuted, radioEnabled, radioPreview, radioVolume, gear, rpmNorm } = sound.getState();
     const { steerHold, throttle } = hud.getInputs();
     return {
+      qualityTier, exposure: u.uExposure.value,
       weatherKey: s.weatherKey, weatherLabel: s.label, transitioning: s.transitioning, transitionProgress: s.transitionProgress,
       titleOpen, titleTransition, guideOpen: hud.isGuideOpen(), runDistanceS: runDistanceS(),
       liveryId, helmetSkinId, garageModalOpen: garageOpen,
       outfitId: customization.outfitId, laosjiUnlocked: record.unlocked, earnedThisRun,
       keybindModalOpen: hud.isKeybindModalOpen(), steerHold, throttle,
-      paused, rotateBlocked, pauseMenuOpen: hud.isPauseMenuOpen(), fullscreen: hud.isFullscreen(), firstPerson: preset === 3,
+      paused: paused || radioModalOpen, rotateBlocked, pauseMenuOpen: hud.isPauseMenuOpen(), fullscreen: hud.isFullscreen(), firstPerson: preset === 3,
+      radioModalOpen, radioTrackTitle: radio.current.title, radioTrackCount: radio.count,
       painterlyEnabled: painterly, cameraPreset: preset, speedKmh: speed, fps, drawCalls: renderer.info.render.calls,
       distanceS, lane, targetLane, sectionTheme: track.zone, shelter: track.shelter, landmarkCount,
       activeViaductChunks: activeChunks, recenterCount, seamMaxError,
@@ -1055,14 +1258,14 @@ function boot() {
       overloadBraking: overloadBrake, scoreMultiplier: scoreMultiplier(), overloadReady: overdriveStacks > 0 && canDrive(),
       trafficSnapshot: traffic.snapshot(distanceS),
       activeCityChunks: cityscape.getMetrics().activeChunks, tuck, sparkMode, headlightMode, wheelSpinRad,
-      audioUnlocked, audioMuted, radioEnabled, gear, rpmNorm,
+      audioUnlocked, audioMuted, radioEnabled, radioPreview, radioVolume, gear, rpmNorm,
       gpuGeometries: renderer.info.memory.geometries, gpuTextures: renderer.info.memory.textures,
       triangles: renderer.info.render.triangles, mrtActive: pipeline.mrtActive, rt0Type: pipeline.rt0Type, webglErrors, consoleErrors, pageErrors
     };
   }
 
   function samplePixels() {
-    draw();
+    draw(1, true);
     const width = gl.drawingBufferWidth, height = gl.drawingBufferHeight, n = width * height;
     const bytes = new Uint8Array(n * 4);
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
@@ -1090,8 +1293,13 @@ function boot() {
     startGame(instant = false) { startGame(instant); }, setTitleOpen, setGuideOpen: hud.setGuideOpen,
     getKeybinds: hud.getKeybinds, setKeybind: hud.setKeybind, resetKeybinds: hud.resetKeybinds,
     setKeybindModalOpen: hud.setKeybindModalOpen,
-    setWeather,
-    setTransitionSnapshot(from, to, progress) { machine.setTransitionSnapshot(from, to, progress); dirty = true; },
+    getRadioState: radio.getState, setRadioTrack: radio.select, nextRadioTrack: radio.next, prevRadioTrack: radio.prev,
+    setRadioVolume: radio.setVolume, setRadioModalOpen: hud.setRadioModalOpen,
+    addCustomTrackForTest(file) { return radio.importFiles([file]); },
+    setWeather, setQuality,
+    setTransitionSnapshot(from, to, progress) {
+      machine.setTransitionSnapshot(from, to, progress); resetEyeAdapt(); dirty = true;
+    },
     setPainterly, setCameraPreset: setCamera, setOverdriveStacks, triggerOverload, triggerLightning: trigger, pause, teleport, setLane,
     setSimulatedSpeed(kmh, allowOverdrive = false) {
       if (allowOverdrive && !overloadTimer && kmh > currentMaxSpeed && Number.isFinite(kmh)) {
@@ -1118,7 +1326,8 @@ function boot() {
   function dispose() {
     record.flush();
     cancelAnimationFrame(frameId); abort.abort();
-    cloud.dispose(); hud.dispose(); sound.dispose();
+    unsubscribeRadio();
+    cloud.dispose(); hud.dispose(); sound.dispose(); radio.dispose();
     explosion.dispose(); traffic.dispose(); bike.dispose(); cityscape.dispose(); cityTextures.dispose(); viaduct.dispose(); textures.dispose();
     sky.dispose(); pipeline.dispose(); renderer.dispose();
     if (debug) { delete window.__HIGHWAY_DEBUG__; console.error = originalError; }
