@@ -1,16 +1,18 @@
 import * as T from 'three';
-import { LAOSJI } from '../config/customization.js';
+import { LAOSJI, normalizePlate } from '../config/customization.js';
 import { createStreetKit } from './laosji.js';
 import {
   createAfterburnerFXMaterial,
   createBurnFXMaterial,
   createCelMRTMaterial,
   createDashScreenMRTMaterial,
+  createDraftRibbonFXMaterial,
   createGhostfireFlameFXMaterial,
   createGroundPoolFXMaterial,
   createTintGlassFXMaterial,
   createVolumetricBeamFXMaterial,
   fxDepth,
+  mrtOutputs,
   precision,
   raw,
   uniform
@@ -1886,6 +1888,92 @@ export function createPelicanBike(scene, fxScene, u) {
   }
   tempSourceGeos.forEach(g => g.dispose());
 
+  // --- Custom 6-Char Rear License Plate (256x128 crisp procedural canvas, speed-blur protected MRT) ---
+  const plateCanvas = document.createElement('canvas');
+  plateCanvas.width = 256;
+  plateCanvas.height = 128;
+  const plateCtx = plateCanvas.getContext('2d');
+  const plateTex = new T.CanvasTexture(plateCanvas);
+  plateTex.colorSpace = T.SRGBColorSpace;
+  plateTex.minFilter = T.LinearFilter;
+  plateTex.magFilter = T.LinearFilter;
+  plateTex.generateMipmaps = false;
+  let plateText = '';
+
+  function setPlateText(rawText) {
+    const next = normalizePlate(rawText);
+    if (next === plateText) return;
+    plateText = next;
+    if (!plateCtx) return;
+    const c = plateCtx;
+    c.fillStyle = '#ffe548';
+    c.fillRect(0, 0, 256, 128);
+    c.fillStyle = '#fff7d6';
+    c.fillRect(12, 40, 232, 76);
+    // Top micro header stripe: ATLAS · 01
+    c.fillStyle = '#141418';
+    c.fillRect(8, 8, 240, 32);
+    c.fillStyle = '#00e5a0';
+    c.fillRect(12, 12, 32, 24);
+    c.fillStyle = '#ff6b1a';
+    c.fillRect(212, 12, 32, 24);
+    c.fillStyle = '#fff9ed';
+    c.font = '900 18px Consolas, "Courier New", monospace';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('ATLAS · 01', 128, 25);
+    // Bold dark ink border, inset hairline & 4 corner mounting rivets
+    c.strokeStyle = '#141418';
+    c.lineWidth = 9;
+    c.strokeRect(4.5, 4.5, 247, 119);
+    c.strokeStyle = '#e5a41e';
+    c.lineWidth = 2;
+    c.strokeRect(14, 42, 228, 72);
+    c.fillStyle = '#141418';
+    for (const [bx, by] of [[22, 50], [234, 50], [22, 106], [234, 106]]) {
+      c.beginPath();
+      c.arc(bx, by, 4, 0, Math.PI * 2);
+      c.fill();
+    }
+    // Bold centered 6-char tag
+    c.fillStyle = '#141418';
+    c.font = '900 54px Consolas, "Courier New", monospace';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(plateText, 128, 82, 212);
+    plateTex.needsUpdate = true;
+  }
+  setPlateText('GHOST1');
+
+  const matPlate = raw(precision + `
+in vec3 position; in vec2 uv;
+uniform mat4 modelViewMatrix,projectionMatrix;
+out vec2 vUv;
+void main(){
+  vUv=uv;
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+}`, precision + mrtOutputs + `
+uniform sampler2D tPlate;
+uniform float uDay,uFlash,uShelter,uLamps;
+in vec2 vUv;
+void main(){
+  vec3 ink=texture(tPlate,vUv).rgb;
+  float lit=.78+.44*uDay*(1.-.65*uShelter)+.42*uFlash+.34*max(uLamps,uShelter*.9);
+  pc_fragColor=vec4(ink*lit,1.);
+  gAux=vec4(.86,0.,1.,1.);
+}`, { ...u, tPlate: uniform(plateTex) });
+
+  const plateGroup = new T.Group();
+  plateGroup.name = 'rearLicensePlate';
+  plateGroup.position.set(0, 0.855, 1.068);
+  plateGroup.rotation.x = -0.20;
+  leanPivot.add(plateGroup);
+  const plateStalk = addMesh(new T.BoxGeometry(0.052, 0.11, 0.018), matCarbon, plateGroup, 0, 0.075, -0.042, false);
+  plateStalk.rotation.x = 0.65;
+  addMesh(new T.BoxGeometry(0.228, 0.118, 0.010), matCarbon, plateGroup, 0, 0, -0.006, false);
+  const plateFace = addMesh(new T.PlaneGeometry(0.216, 0.108), matPlate, plateGroup, 0, 0, 0.0005, false);
+  plateFace.name = 'rearLicensePlateFace';
+
   // =========================================================================
   // 3. TRANSLUCENT GLASS, LIGHT CONES, FLAMES & HIGH-SPEED / WEATHER FX (fxScene)
   // =========================================================================
@@ -2181,6 +2269,39 @@ void main(){
   airflowMesh.renderOrder = 6;
   airflowMesh.frustumCulled = false;
   fxBody.add(airflowMesh);
+
+  // Dual-tier aerodynamic slipstream ribbons (upper fairing-to-shoulder + lower fairing-to-tail)
+  // angled cleanly so they read from chase, side, and low cameras without clipping the rider.
+  function makeDraftArcGeo(x0, xSpan, y0, ySpan, yArch, zStart, zLen, wBase, wPeak, tiltX, tiltY) {
+    const geo = new T.PlaneGeometry(1, 1, 1, 24);
+    const { position: pos, uv } = geo.attributes;
+    for (let i = 0; i < pos.count; i++) {
+      const t = uv.getY(i);
+      const sideU = uv.getX(i) * 2 - 1;
+      const lift = 1 - (1 - t) ** 2.6;
+      const halfW = (wBase + wPeak * Math.sin(Math.PI * t)) * (1 - 0.55 * t * t);
+      const cx = x0 + xSpan * lift + 0.08 * t;
+      const cy = y0 + ySpan * lift + yArch * Math.sin(Math.PI * t);
+      const cz = zStart + zLen * t;
+      pos.setXYZ(i, cx + sideU * halfW * tiltX, cy + sideU * halfW * tiltY, cz);
+    }
+    return geo;
+  }
+  const upperRibbonGeo = makeDraftArcGeo(0.29, 0.28, 0.84, 0.34, 0.09, -0.82, 2.38, 0.036, 0.068, 0.78, -0.62);
+  const lowerRibbonGeo = makeDraftArcGeo(0.32, 0.22, 0.50, 0.24, 0.06, -0.76, 2.24, 0.030, 0.056, 0.84, 0.54);
+  const draftRibbons = [
+    new T.Mesh(upperRibbonGeo, createDraftRibbonFXMaterial(u, 0)),
+    new T.Mesh(upperRibbonGeo, createDraftRibbonFXMaterial(u, Math.PI)),
+    new T.Mesh(lowerRibbonGeo, createDraftRibbonFXMaterial(u, 1.55)),
+    new T.Mesh(lowerRibbonGeo, createDraftRibbonFXMaterial(u, 4.70))
+  ];
+  draftRibbons[0].scale.x = -1;
+  draftRibbons[2].scale.x = -1;
+  for (let i = 0; i < draftRibbons.length; i++) {
+    draftRibbons[i].visible = false;
+    draftRibbons[i].renderOrder = 6;
+    fxBody.add(draftRibbons[i]);
+  }
 
   // --- G. Golden sparks and the denser OD plasma halo share one quad pool. ---
   const SPARK_COUNT = 320;
@@ -3027,11 +3148,64 @@ void main(){
   // =========================================================================
 
   let liveryId = 'emerald', helmetSkinId = 'classic';
+  let activeFlameTheme = null;
+  let currentLivery = null;
+  let currentEquipped = false;
   const dash = matDashScreen.uniforms;
   let streetKit = null;
   const pelicanHead = new T.Group();
   pelicanHead.add(...headGroup.children);
   headGroup.add(pelicanHead);
+
+  const tmpOuter = new T.Color(), tmpTurbo = new T.Color();
+  function boostSaturation(col, strip, scale) {
+    const lo = Math.min(col.r, col.g, col.b);
+    col.setRGB(
+      Math.max(0.015, col.r - lo * strip),
+      Math.max(0.015, col.g - lo * strip),
+      Math.max(0.015, col.b - lo * strip)
+    );
+    const peak = Math.max(col.r, col.g, col.b, 0.001);
+    col.multiplyScalar(scale / peak);
+  }
+
+  function applyFlameColors() {
+    const equipped = currentEquipped;
+    const paint = equipped ? LAOSJI : currentLivery;
+    const stock = !paint || paint.id === 'emerald';
+    const custom = activeFlameTheme && activeFlameTheme.outer && activeFlameTheme.turbo ? activeFlameTheme : null;
+    for (let i = 0; i < flameEntries.length; i++) {
+      const entry = flameEntries[i];
+      entry.mesh.visible = !equipped;
+      entry.burner.visible = !equipped && u.uOverload.value > .001;
+      if (equipped) continue;
+      const { uFlameOuter, uFlameTurbo, uFlameTintCore } = entry.mat.uniforms;
+      if (custom) {
+        tmpOuter.set(custom.outer);
+        tmpTurbo.set(custom.turbo).lerp(tmpOuter, 0.64);
+        boostSaturation(tmpOuter, 0.78, 1.55);
+        boostSaturation(tmpTurbo, 0.68, 2.25);
+        uFlameOuter.value.copy(tmpOuter);
+        uFlameTurbo.value.copy(tmpTurbo);
+        uFlameTintCore.value = 1;
+      } else if (stock) {
+        // Factory plasma was authored directly in linear HDR rather than sRGB.
+        uFlameOuter.value.setRGB(.04, 1.35, 1.15);
+        uFlameTurbo.value.setRGB(.12, 2.45, 2.15);
+        uFlameTintCore.value = 0;
+      } else {
+        uFlameOuter.value.set(paint.flameOuter).multiplyScalar(1.35);
+        uFlameTurbo.value.set(paint.flameTurbo).multiplyScalar(2.45);
+        uFlameTintCore.value = 0;
+      }
+    }
+  }
+
+  function setFlameTheme(theme) {
+    activeFlameTheme = theme && theme.outer && theme.turbo ? theme : null;
+    applyFlameColors();
+  }
+
   function setCustomization(base, skin, equipped) {
     if (equipped && !streetKit) {
       streetKit = createStreetKit({ u, headGroup, bodyGroup, torsoGroup, leanPivot, fxBody, outlets: flameEntries, cel,
@@ -3039,6 +3213,8 @@ void main(){
     }
     streetKit?.setVisible(equipped);
     boots.visible = pelicanHead.visible = tailTuftGroup.visible = gogglesFX.visible = !equipped;
+    currentLivery = base;
+    currentEquipped = !!equipped;
     liveryId = base.id;
     helmetSkinId = skin.id;
     const paint = equipped ? LAOSJI : base;
@@ -3060,21 +3236,7 @@ void main(){
     matGloveAccent.uniforms.uBase.value.set(paint.glove);
     matRiderTrim.uniforms.uBase.value.set(paint.accent);
     jadePool.set(paint.neon);
-    for (let i = 0; i < flameEntries.length; i++) {
-      const entry = flameEntries[i];
-      entry.mesh.visible = !equipped;
-      entry.burner.visible = !equipped && u.uOverload.value > .001;
-      if (equipped) continue;
-      const { uFlameOuter, uFlameTurbo } = entry.mat.uniforms;
-      // Factory plasma was authored directly in linear HDR rather than sRGB.
-      if (stock) {
-        uFlameOuter.value.setRGB(.04, 1.35, 1.15);
-        uFlameTurbo.value.setRGB(.12, 2.45, 2.15);
-      } else {
-        uFlameOuter.value.set(paint.flameOuter).multiplyScalar(1.35);
-        uFlameTurbo.value.set(paint.flameTurbo).multiplyScalar(2.45);
-      }
-    }
+    applyFlameColors();
     matHelmet.uniforms.uBase.value.set(skin.shell);
     matHelmetTrim.uniforms.uBase.value.set(skin.trim);
     matHelmetGlow.uniforms.uBase.value.set(skin.edge);
@@ -3088,9 +3250,12 @@ void main(){
     }
   }
 
-  function setVisible(visible) {
+  function setVisible(visible, garageOpen = false) {
     root.visible = fxGround.visible = fxBody.visible = visible;
     fxHead.visible = visible && !firstPerson;
+    const showDraft = visible && !garageOpen && !firstPerson &&
+      (u.uDraftCharge.value > .01 || u.uSlingshotPulse.value > .01);
+    for (let i = 0; i < draftRibbons.length; i++) draftRibbons[i].visible = showDraft;
   }
 
   function setFirstPerson(enabled) {
@@ -3128,7 +3293,7 @@ void main(){
     syncFXMatrices();
   }
 
-  function setPose(pos, tangent, right, up, roll = 0, steerAngle = 0) {
+  function setPose(pos, tangent, right, up, roll = 0, steerAngle = 0, airPitch = 0) {
     currentRoll = Number.isFinite(roll) ? roll : 0;
     currentSteer = Number.isFinite(steerAngle) ? clamp(steerAngle, -0.32, 0.32) : 0;
 
@@ -3138,6 +3303,7 @@ void main(){
 
     // Lean around ground contact patch (y = 0) -> tires stay flush on deck with zero floating/sinking!
     leanPivot.rotation.z = currentRoll;
+    leanPivot.rotation.x = Number.isFinite(airPitch) ? clamp(airPitch, -.32, .32) : 0;
     steerTurn.rotation.y = currentSteer;
 
     updateWingsIK();
@@ -3243,6 +3409,7 @@ void main(){
 
   function dispose() {
     streetKit?.dispose();
+    plateTex.dispose();
     scene.remove(root);
     fxScene.remove(fxGround, fxBody, fxHead);
     const geos = new Set();
@@ -3273,6 +3440,8 @@ void main(){
     fxHead,
     setFirstPerson,
     setCustomization,
+    setFlameTheme,
+    setPlateText,
     setVisible,
     setPose,
     update,

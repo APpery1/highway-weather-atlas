@@ -100,3 +100,80 @@ export function saveCustomization(value) {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizeCustomization(value))); }
   catch { /* Keep the live selection usable when storage is unavailable. */ }
 }
+
+const GARAGE_EXTRAS_KEY = 'highway-atlas-garage-v3';
+
+export const BIKE_TUNINGS = Object.freeze([
+  Object.freeze({
+    id: 'balanced', name: '翡翠原厂', tag: '均衡原味', desc: '经典标准手感',
+    omegaScale: 1.0, nearMissPad: 0, draftBoostScale: 1.0,
+    slingshotBonusKmh: 0, speedCapBonusKmh: 0, overloadDurScale: 1.0
+  }),
+  Object.freeze({
+    id: 'agile', name: '猎隼街车', tag: '敏捷切道', desc: '切道 +18% · 擦肩更宽容',
+    omegaScale: 1.18, nearMissPad: 0.14, draftBoostScale: 0.96,
+    slingshotBonusKmh: 0, speedCapBonusKmh: -4, overloadDurScale: 0.96
+  }),
+  Object.freeze({
+    id: 'heavy', name: '赤兔重机', tag: '极速弹弓', desc: '尾流与超载 +12% · 极速更高',
+    omegaScale: 0.90, nearMissPad: 0, draftBoostScale: 1.20,
+    slingshotBonusKmh: 8, speedCapBonusKmh: 12, overloadDurScale: 1.12
+  })
+]);
+
+export const FLAME_THEMES = Object.freeze([
+  Object.freeze({
+    id: 'stock', name: '原厂焰色', unlockBadges: 0, outer: null, turbo: null,
+    swatches: Object.freeze(['#0ad9b8', '#1ef5d8'])
+  }),
+  Object.freeze({
+    id: 'azure', name: '苍蓝电弧', unlockBadges: 3, outer: '#1484ff', turbo: '#8ceaff',
+    swatches: Object.freeze(['#1484ff', '#8ceaff'])
+  }),
+  Object.freeze({
+    id: 'violet', name: '紫电极光', unlockBadges: 6, outer: '#9b2cff', turbo: '#f0a6ff',
+    swatches: Object.freeze(['#9b2cff', '#f0a6ff'])
+  }),
+  Object.freeze({
+    id: 'sakura', name: '樱粉焰舞', unlockBadges: 9, outer: '#ff4294', turbo: '#ffc9e4',
+    swatches: Object.freeze(['#ff4294', '#ffc9e4'])
+  }),
+  Object.freeze({
+    id: 'molten', name: '熔金烈日', unlockBadges: 12, outer: '#ff9614', turbo: '#fff08a',
+    swatches: Object.freeze(['#ff9614', '#fff08a'])
+  })
+]);
+
+const tunings = new Map(BIKE_TUNINGS.map(p => [p.id, p]));
+const flames = new Map(FLAME_THEMES.map(p => [p.id, p]));
+export const getBikeTuning = id => tunings.get(id) ?? tunings.get('balanced');
+export const getFlameTheme = id => flames.get(id) ?? flames.get('stock');
+
+export function normalizePlate(raw) {
+  if (typeof raw !== 'string') return 'GHOST1';
+  const cleaned = raw.replace(/[^a-zA-Z0-9-]/g, '').toUpperCase().slice(0, 6);
+  return cleaned || 'GHOST1';
+}
+
+export function normalizeGarageExtras(value) {
+  return {
+    tuningId: getBikeTuning(value?.tuningId).id,
+    flameId: getFlameTheme(value?.flameId).id,
+    plateText: normalizePlate(value?.plateText)
+  };
+}
+
+export function loadGarageExtras(readOnly = false) {
+  if (readOnly) return normalizeGarageExtras(null);
+  try {
+    return normalizeGarageExtras(JSON.parse(localStorage.getItem(GARAGE_EXTRAS_KEY)));
+  } catch { return normalizeGarageExtras(null); }
+}
+
+export function saveGarageExtras(value, readOnly = false) {
+  const normalized = normalizeGarageExtras(value);
+  if (readOnly) return normalized;
+  try { localStorage.setItem(GARAGE_EXTRAS_KEY, JSON.stringify(normalized)); }
+  catch { /* Keep the live selection usable when storage is unavailable. */ }
+  return normalized;
+}

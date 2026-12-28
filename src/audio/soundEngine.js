@@ -189,7 +189,11 @@ export function createSoundEngine(radio) {
   let windGain = null;
   let turbo = null, turboGain = null, ramFilter = null, ramGain = null;
   const dodgeVoices = [];
+  const checkpointVoices = [];
   let burnBus, furnace, jet, vent, ignitionBass, ignitionFlare, ventRelease;
+  let whip, slingBody, slingAir, splash;
+  let rampAir, rampTone, titanAir, titanSub, shutterSnap, shutterPing, landThump, vaultChime;
+  let patrolOsc = null, patrolFilter = null, patrolGain = null;
   let rainFilter = null;
   let rainGain = null;
   let sprayFilter = null;
@@ -237,10 +241,10 @@ export function createSoundEngine(radio) {
   }
 
   // A filtered loop can act as either a continuous bed or a retriggerable transient.
-  function burnVoice(buffer, type, hz, q) {
+  function loopVoice(buffer, type, hz, q, bus = burnBus) {
     const level = ctx.createGain();
     level.gain.value = 0;
-    level.connect(burnBus);
+    level.connect(bus);
     const source = buffer ? ctx.createBiquadFilter() : ctx.createOscillator();
     source.type = type;
     source.frequency.value = hz;
@@ -391,12 +395,43 @@ export function createSoundEngine(radio) {
     burnBus = ctx.createGain();
     burnBus.gain.value = 0;
     burnBus.connect(dryBus);
-    furnace = burnVoice(brownBuf, 'lowpass', 122, 2.5);
-    jet = burnVoice(pinkBuf, 'bandpass', 1550, .95);
-    vent = burnVoice(whiteBuf, 'highpass', 3800, .8);
-    ignitionBass = burnVoice(null, 'sine', 110);
-    ignitionFlare = burnVoice(pinkBuf, 'bandpass', 840, .7);
-    ventRelease = burnVoice(whiteBuf, 'bandpass', 4100, 1.2);
+    furnace = loopVoice(brownBuf, 'lowpass', 122, 2.5);
+    jet = loopVoice(pinkBuf, 'bandpass', 1550, .95);
+    vent = loopVoice(whiteBuf, 'highpass', 3800, .8);
+    ignitionBass = loopVoice(null, 'sine', 110);
+    ignitionFlare = loopVoice(pinkBuf, 'bandpass', 840, .7);
+    ventRelease = loopVoice(whiteBuf, 'bandpass', 4100, 1.2);
+
+    // Independent of the overload gate; retrigger envelopes without creating nodes.
+    whip = loopVoice(whiteBuf, 'bandpass', 4800, 1.55, dryBus);
+    slingBody = loopVoice(null, 'triangle', 350, 0, dryBus);
+    slingAir = loopVoice(null, 'sine', 700, 0, dryBus);
+    splash = loopVoice(whiteBuf, 'bandpass', 1350, .65, dryBus);
+    rampAir = loopVoice(pinkBuf, 'bandpass', 720, 1.15, dryBus);
+    rampTone = loopVoice(null, 'triangle', 190, 0, dryBus);
+    titanAir = loopVoice(pinkBuf, 'bandpass', 420, .85, dryBus);
+    titanSub = loopVoice(null, 'sine', 92, 0, dryBus);
+    shutterSnap = loopVoice(whiteBuf, 'highpass', 2400, 1.2, dryBus);
+    shutterPing = loopVoice(null, 'sine', 3400, 0, dryBus);
+    landThump = loopVoice(null, 'sine', 115, 0, dryBus);
+    vaultChime = loopVoice(null, 'triangle', 660, 0, dryBus);
+
+    // Preallocated filtered patrol siren (zero-GC, warm horn timbre, spatialized into reverb).
+    patrolOsc = ctx.createOscillator();
+    patrolOsc.type = 'triangle';
+    patrolOsc.frequency.value = 660;
+    patrolFilter = ctx.createBiquadFilter();
+    patrolFilter.type = 'bandpass';
+    patrolFilter.frequency.value = 1020;
+    patrolFilter.Q.value = 2.1;
+    patrolGain = ctx.createGain();
+    patrolGain.gain.value = 0;
+    patrolOsc.connect(patrolFilter);
+    patrolFilter.connect(patrolGain);
+    patrolGain.connect(dryBus);
+    patrolGain.connect(reverbSend);
+    patrolOsc.start();
+    loopingSources.push(patrolOsc);
 
     // Two bell partials, a sub drop, three chord tones and a compressor sweep.
     for (let i = 0; i < 7; i++) {
@@ -407,6 +442,16 @@ export function createSoundEngine(radio) {
       if (i !== 2) g.connect(reverbSend);
       osc.start(); loopingSources.push(osc);
       dodgeVoices.push({ hz: osc.frequency, gain: g.gain });
+    }
+
+    // Reusable 3-note arcade arpeggio + dispatch bell shimmer voices for Express checkpoints (zero-GC).
+    for (let i = 0; i < 4; i++) {
+      const osc = ctx.createOscillator(), g = ctx.createGain();
+      osc.type = i === 3 ? 'sine' : 'triangle';
+      g.gain.value = 0;
+      osc.connect(g); g.connect(dryBus); g.connect(reverbSend);
+      osc.start(); loopingSources.push(osc);
+      checkpointVoices.push({ hz: osc.frequency, gain: g.gain });
     }
 
     // 2. 6-weather ambient noise beds (all zero-alloc continuous loops)
@@ -602,6 +647,7 @@ export function createSoundEngine(radio) {
     const s = state || null;
     const rawSpeed = s && Number.isFinite(s.speedKmh) ? s.speedKmh : 0;
     const speedKmh = clamp(rawSpeed, 0, 1200);
+    const airborne = !!(s && s.airborne);
     const throttle = s && s.throttle ? 1 : 0;
     const braking = s && s.braking ? 1 : 0;
     const crashing = !!(s && s.crashing);
@@ -673,7 +719,7 @@ export function createSoundEngine(radio) {
     // 1. Update motorcycle oscillators & exhaust formants
     const idlePulse = speedKmh < 3 ? Math.sin(simClock * 22) * 1.4 : 0;
     const fundHz = 54 + rpmNorm * 166 + idlePulse;
-    oscFund.frequency.setTargetAtTime(fundHz, now, 0.042);
+    oscFund.frequency.setTargetAtTime(fundHz * (airborne ? .965 : 1), now, 0.042);
     oscHarm.frequency.setTargetAtTime(fundHz * 2.0, now, 0.042);
     oscSub.frequency.setTargetAtTime(fundHz * 0.502, now, 0.045);
 
@@ -700,23 +746,39 @@ export function createSoundEngine(radio) {
       sectionTheme === 'barrier' ? 0.42 : sectionTheme === 'cableBridge' ? 0.12 : 0.06;
     reverbWet.gain.setTargetAtTime(targetWet, now, 0.24);
 
-    // 3. Weather ambience modulation (zero alloc)
+    // 3. Weather ambience & patrol siren modulation (zero alloc)
     const exposure = 1 - 0.75 * lastShelter;
+    const patrol = clamp(Number(s?.patrolProximity) || 0, 0, 1);
+    const patrolRel = clamp(Number(s?.patrolRelSpeed) || 0, -180, 180);
+    if (patrolGain && patrolOsc && ctx) {
+      if (patrol > .02 && !crashing && canEmit()) {
+        const twoTone = Math.sin(simClock * 6.8) >= 0 ? 790 : 620;
+        const sirenHz = clamp(twoTone + patrolRel * .16, 480, 980);
+        patrolOsc.frequency.setTargetAtTime(sirenHz, now, .042);
+        patrolFilter.frequency.setTargetAtTime(920 + patrol * 420, now, .06);
+        patrolGain.gain.setTargetAtTime(patrol * patrol * .045 * exposure, now, .10);
+      } else {
+        patrolGain.gain.setTargetAtTime(0, now, .14);
+      }
+    }
     const windVal = clamp(w.wind || 0, 0, 1);
     const rainVal = clamp(w.rain || 0, 0, 1);
     const wetVal = clamp(w.wet || 0, 0, 1);
     const snowVal = clamp(w.snow || 0, 0, 1);
     const thunderVal = clamp(w.thunder || 0, 0, 1);
     const gustVal = Math.max(thunderVal, snowVal * windVal);
+    const draft = clamp(s?.draftCharge || 0, 0, 1);
+    const crosswind = clamp(s?.crosswindStrength || 0, 0, 1);
     const gust = 0.5 + 0.5 * Math.sin(simClock * 0.72 + Math.sin(simClock * 0.27));
 
     const windIntensity = clamp(speedNorm * 0.78 + windVal * 0.52, 0, 1.25);
     windFilter.frequency.setTargetAtTime(
-      (230 + speedNorm * 780 + windVal * 320 + gust * 110) * exposure,
+      (230 + speedNorm * 780 + windVal * 320 + gust * 110 + draft * 650) * exposure,
       now,
       0.12
     );
-    windGain.gain.setTargetAtTime((0.018 + windIntensity * 0.135) * exposure, now, 0.12);
+    windFilter.Q.setTargetAtTime(.72 + draft * 1.35, now, .09);
+    windGain.gain.setTargetAtTime((0.018 + windIntensity * 0.135 + draft * .026) * exposure, now, 0.12);
 
     const downpour = thunderVal * (0.76 + 0.24 * gust);
     rainFilter.frequency.setTargetAtTime((1450 + rainVal * 780 + windVal * 380 + downpour * 2450) * exposure, now, 0.14);
@@ -727,11 +789,42 @@ export function createSoundEngine(radio) {
     sprayGain.gain.setTargetAtTime(sprayAmount * 0.115 * exposure, now, 0.1);
 
     gustFilter.frequency.setTargetAtTime(340 + gust * (310 + 250 * thunderVal) + speedNorm * 140, now, 0.18);
-    gustGain.gain.setTargetAtTime(gustVal * (0.062 + gust * (0.068 + thunderVal * 0.05)) * exposure, now, 0.16);
+    gustGain.gain.setTargetAtTime((gustVal * (0.062 + gust * (0.068 + thunderVal * 0.05)) + .055 * crosswind) * exposure, now, 0.16);
 
     snowFilter.frequency.setTargetAtTime(370 + windVal * 350 + gust * 440 + speedNorm * 190, now, 0.18);
     snowGain.gain.setTargetAtTime(snowVal * (0.093 + gust * 0.057) * exposure, now, 0.16);
 
+  }
+
+  function playShutter() {
+    if (!canEmit() || !shutterSnap) return;
+    const at = ctx.currentTime + .004;
+    // Crisp mechanical shutter snap + subtle camera flash capacitor chime (zero-GC).
+    sweep(shutterSnap, at, 3600, 1450, .28, .003, .032);
+    sweep(shutterPing, at + .018, 2950, 4200, .036, .005, .095);
+  }
+  function playTitanWhoosh() {
+    if (!canEmit() || !titanAir) return;
+    const at = ctx.currentTime + .004;
+    // Deep double-decker aerodynamic pressure wall + low air rush (dedicated dryBus voices).
+    sweep(titanSub, at, 88, 30, .28, .016, .42);
+    sweep(titanAir, at, 220, 740, .26, .032, .36);
+  }
+  function playRampLaunch() {
+    if (!canEmit() || !rampAir) return;
+    const at = ctx.currentTime + .004;
+    // Tactile spring lift + upward aerodynamic burst routed through dryBus (works outside Overload!).
+    sweep(rampTone, at, 175, 680, .14, .012, .22);
+    sweep(rampAir, at, 480, 2100, .30, .018, .30);
+  }
+  function playJumpLand(vaults = 0) {
+    if (!canEmit() || !landThump) return;
+    const at = ctx.currentTime + .004;
+    sweep(landThump, at, 118, 36, .28, .006, .24);
+    if (vaults > 0 && vaultChime) {
+      const root = 587.33 * Math.pow(1.12246, Math.min(vaults - 1, 4));
+      sweep(vaultChime, at + .02, root, root * 1.498, .085, .008, .22);
+    }
   }
 
   // Audio time keeps advancing while driving is frozen for a player preview.
@@ -817,6 +910,19 @@ export function createSoundEngine(radio) {
     sub.stop(now + 2.55);
   }
 
+  function playSlingshot() {
+    if (!canEmit()) return;
+    const at = ctx.currentTime + .004;
+    sweep(whip, at, 4800, 570, .41, .012, .19);
+    sweep(slingBody, at, 350, 910, .066, .054, .22);
+    sweep(slingAir, at, 700, 1820, .033, .067, .22);
+  }
+
+  function playPuddleSplash() {
+    if (!canEmit()) return;
+    sweep(splash, ctx.currentTime + .004, 1350, 5700, .34, .016, .18);
+  }
+
   function playOverloadThrust() {
     if (!canEmit()) return;
     const at = ctx.currentTime + .004;
@@ -854,6 +960,38 @@ export function createSoundEngine(radio) {
     const at = ctx.currentTime + .004, root = tier === 'close' ? 880 : 659.25;
     sweep(dodgeVoices[0], at, root, root * 1.03, .10, .006, .23);
     sweep(dodgeVoices[1], at + .043, root * 1.5, root * 1.53, .055, .005, .18);
+  }
+
+  function playCheckpoint(stars = 5) {
+    if (!canEmit() || checkpointVoices.length < 4) return;
+    const s = clamp(Math.round(Number(stars) || 3), 3, 5);
+    const at = ctx.currentTime + .004;
+    const root = s >= 5 ? 659.25 : s === 4 ? 587.33 : 523.25;
+    const third = root * 1.2599;
+    const fifth = root * 1.4983;
+    const bell = root * (s >= 5 ? 3.0 : 2.0);
+    sweep(checkpointVoices[0], at, root, root * 1.008, .13, .008, .24);
+    sweep(checkpointVoices[1], at + .072, third, third * 1.008, .135, .008, .28);
+    sweep(checkpointVoices[2], at + .144, fifth, fifth * 1.012, .145, .01, .42);
+    sweep(checkpointVoices[3], at + .20, bell, bell * (s >= 5 ? 1.02 : 1.005), s >= 5 ? .095 : .065, .006, s >= 5 ? .56 : .38);
+  }
+
+  function playBeatSync(streak = 1) {
+    if (!canEmit()) return;
+    const now = ctx.currentTime + .004;
+    const idx = clamp((Math.trunc(streak) || 1) - 1, 0, CHIME_SCALE.length - 1);
+    const root = CHIME_SCALE[idx], fifth = root * 1.4983;
+    for (let i = 0; i < 2; i++) {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      const start = now + i * .012;
+      osc.type = i ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(i ? fifth : root, start);
+      gain.gain.setValueAtTime(.0001, start);
+      gain.gain.linearRampToValueAtTime(i ? .035 : .052, start + .012);
+      gain.gain.exponentialRampToValueAtTime(.0001, start + .14);
+      osc.connect(gain); gain.connect(dryBus);
+      osc.start(start); osc.stop(start + .15);
+    }
   }
 
   function playExtremeDodge(stacks = 0) {
@@ -1017,7 +1155,10 @@ export function createSoundEngine(radio) {
     paused = !!value;
     radioPreview = preview;
     tabHidden = hidden;
-    if (paused && ctx && burnBus && !disposed) burnBus.gain.setTargetAtTime(0, ctx.currentTime, .015);
+    if (paused && ctx && !disposed) {
+      if (burnBus) burnBus.gain.setTargetAtTime(0, ctx.currentTime, .015);
+      if (patrolGain) patrolGain.gain.setTargetAtTime(0, ctx.currentTime, .02);
+    }
     syncMasterGain();
     syncRadioGain();
   }
@@ -1049,6 +1190,10 @@ export function createSoundEngine(radio) {
     }
     loopingSources.length = 0;
     dodgeVoices.length = 0;
+    checkpointVoices.length = 0;
+    whip = slingBody = slingAir = splash = null;
+    rampAir = rampTone = titanAir = titanSub = shutterSnap = shutterPing = landThump = vaultChime = null;
+    patrolOsc = patrolFilter = patrolGain = null;
     burnBus = null;
     if (masterGain) {
       try {
@@ -1074,10 +1219,14 @@ export function createSoundEngine(radio) {
     setPaused,
     update,
     playThunder,
+    playShutter, playTitanWhoosh, playRampLaunch, playJumpLand,
+    playSlingshot, playPuddleSplash,
     playDodge,
+    playCheckpoint,
     playExtremeDodge,
     playOverloadIgnite, playOverloadThrust, playOverloadBrake,
     playNearMiss,
+    playBeatSync,
     playLaneChange,
     playExplosion,
     getState,

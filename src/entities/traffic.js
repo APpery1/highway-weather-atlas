@@ -1,6 +1,12 @@
 import * as T from 'three';
 import { createCelMRTMaterial,createGroundPoolFXMaterial } from '../graphics/mrtMaterials.js';
 import { LANE_COUNT,sampleLane } from '../world/trackMath.js';
+import {
+  getRoadworkBlockedMask,
+  ROUTE_PERIOD,
+  ROADWORK_ZONE_OFFSET,
+  ROADWORK_ZONE_LENGTH
+} from '../gameplay/roadEvents.js';
 
 const paints=['#c27867','#658db8','#967fb2','#be9d63','#5da8a2','#ba6f79','#6f94ab','#89a874'];
 // Stations run from the nose (-Z) to the rear (+Z). Dimensions include bumpers and arches.
@@ -8,7 +14,10 @@ const designs=[
   {type:'sedan',length:4.50,width:1.84,height:1.42,r:.315,front:-1.39,rear:1.37},
   {type:'suv',length:4.75,width:1.96,height:1.78,r:.375,front:-1.46,rear:1.45},
   {type:'coupe',length:4.45,width:1.92,height:1.24,r:.32,front:-1.36,rear:1.39},
-  {type:'van',length:5.40,width:2.04,height:2.48,r:.38,front:-1.81,rear:1.61}
+  {type:'van',length:5.40,width:2.04,height:2.48,r:.38,front:-1.81,rear:1.61},
+  {type:'patrol',length:4.70,width:1.90,height:1.56,r:.33,front:-1.44,rear:1.42},
+  {type:'bus',length:9.20,width:2.34,height:3.65,r:.46,front:-2.85,rear:2.65},
+  {type:'ramp',length:7.40,width:2.24,height:2.15,r:.41,front:-2.45,rear:2.05}
 ];
 const SLOTS=14;
 const ROW_SPAN=36,FAST_KMH=600,EXTRA_CARS=2;
@@ -92,16 +101,372 @@ function wheels(r){
 
 function buildDesign(spec){
   const {type,width,height:H,length,r,front,rear}=spec,W=width/2,L=length/2;
-  const suv=type==='suv',gt=type==='coupe',van=type==='van';
-  const parts={};
-  for(const name of ['paint','glass','trim','alloy','head','fog','tail','stop','left','right'])parts[name]=new Panels();
-  const {paint,glass,trim,alloy,head,fog,tail,stop}=parts;
   // Keel, flared shoulder and chamfered upper edge of each transverse section.
   function shell(part,base,rows){
     part.loft(rows.map(([z,w,y,b])=>[
       [-w+b,base,z],[w-b,base,z],[w,base+b,z],[w,y-b,z],[w-b,y,z],[-w+b,y,z],[-w,y-b,z],[-w,base+b,z]
     ]));
   }
+  // Box pitched around the X axis: positive pitch lifts the nose (-Z) and drops the tail (+Z).
+  function slantBox(part,x,y,z,w,h,d,pitch=0,bevel=0){
+    const cs=Math.cos(pitch),sn=Math.sin(pitch);
+    const b=Math.min(bevel,w*.49,h*.49),a=w/2,t=h/2;
+    const shape=b?[[-a+b,-t],[a-b,-t],[a,-t+b],[a,t-b],[a-b,t],[-a+b,t],[-a,t-b],[-a,-t+b]]
+      :[[-a,-t],[a,-t],[a,t],[-a,t]];
+    part.loft([-d/2,d/2].map(lz=>shape.map(([lx,ly])=>[
+      x+lx,y+ly*cs-lz*sn,z+ly*sn+lz*cs
+    ])));
+  }
+  // Forward-pointing (-Z) 3D chevron strip lifted cleanly above a sloped deck normal.
+  function addChevron(part,cx,cy,cz,pitch,halfW,tipLen,wingBack,stroke,thickness,offsetN){
+    const cs=Math.cos(pitch),sn=Math.sin(pitch);
+    const pt=(lx,ly,lz)=>[cx+lx,cy+ly*cs-lz*sn,cz+ly*sn+lz*cs];
+    const arms=[
+      [[0,-tipLen],[-halfW,wingBack],[-halfW,wingBack+stroke],[0,-tipLen+stroke]],
+      [[0,-tipLen],[0,-tipLen+stroke],[halfW,wingBack+stroke],[halfW,wingBack]]
+    ];
+    const y0=offsetN,y1=offsetN+thickness;
+    for(const poly of arms){
+      const bot=poly.map(([u,v])=>pt(u,y0,v));
+      const top=poly.map(([u,v])=>pt(u,y1,v));
+      part.quad(top[0],top[1],top[2],top[3]);
+      part.quad(bot[0],bot[3],bot[2],bot[1]);
+      for(let i=0;i<4;i++){
+        const j=(i+1)&3;
+        part.quad(bot[i],bot[j],top[j],top[i]);
+      }
+    }
+  }
+  function addWheelArches(trimPanel,lipPanel,base,lipOuter,steps=14,square=false,axles=[front,rear]){
+    for(const d of [-1,1]){
+      for(const z of axles){
+        const arc=(i,radius,x)=>{
+          const t=i*Math.PI/steps;
+          const y=Math.sin(t),l=Math.cos(t),k=square?1/Math.max(.81,Math.abs(y),Math.abs(l)):1;
+          return [d*x,r+y*radius*k,z+l*radius*k];
+        };
+        for(let i=0;i<steps;i++){
+          const j=i+1;
+          const arch=(panel,inner,outer,x)=>{
+            const p=arc(i,inner,x),q=arc(i,outer,x),v=arc(j,outer,x),k=arc(j,inner,x);
+            if(!inner){
+              if(d>0)panel.vertices.push(...p,...v,...q);
+              else panel.vertices.push(...p,...q,...v);
+            }else if(d>0)panel.quad(p,k,v,q);else panel.quad(p,q,v,k);
+          };
+          arch(trimPanel,0,r+.044,W-.024);
+          arch(lipPanel,r+.013,r+lipOuter,W);
+        }
+        if(base<r-.012){
+          const wx=d*(W-.024),y0=base+.008,y1=r,z0=z-(r+.044),z1=z+(r+.044);
+          const a=[wx,y0,z0],b=[wx,y0,z1],c=[wx,y1,z1],e=[wx,y1,z0];
+          if(d>0)trimPanel.quad(a,e,c,b);else trimPanel.quad(a,b,c,e);
+        }
+      }
+    }
+  }
+  function pack(parts){
+    const geometry={};
+    for(const key in parts)if(parts[key].vertices.length)geometry[key]=parts[key].geometry();
+    return {spec,geometry,wheels:wheels(r)};
+  }
+
+  if(type==='patrol'){
+    const parts={};
+    for(const n of ['paint','cargo','glass','trim','alloy','wing','head','fog','tail','stop','left','right','strobeRed','strobeBlue'])parts[n]=new Panels();
+    const {paint,cargo,glass,trim,alloy,wing,head,fog,tail,stop,strobeRed,strobeBlue}=parts;
+    const base=.195,belt=.90,roof=1.385,side=W-.075,top=side-.165;
+    // Sculpted fastback interceptor hull; midsection slightly inset for flush white doors.
+    shell(paint,base,[
+      [-L+.055,W-.18,.62,.085],[-L+.27,W-.072,.70,.10],
+      [front,W-.038,.85,.10],[-.94,W-.058,belt,.092],
+      [.94,W-.058,belt+.016,.092],[rear,W-.034,belt+.040,.098],
+      [L-.26,W-.064,belt+.020,.095],[L-.05,W-.135,belt-.018,.068]
+    ]);
+    // Raked fastback greenhouse and iconic white interceptor roof cap + center doors.
+    const a=-1.28,b=-.52,c=.84,e=1.72,low=belt-.032,high=roof-.070;
+    const corners=(y,w,z1,z2)=>[[-w,y,z1],[w,y,z1],[w,y,z2],[-w,y,z2]];
+    glass.join(corners(high,top,b,c),corners(low,side,a,e));
+    shell(cargo,high-.012,[
+      [b-.04,top+.015,roof-.02,.022],[b+.14,top,roof,.035],
+      [c-.10,top,roof,.035],[c+.07,top+.014,roof-.024,.022]
+    ]);
+    for(const d of [-1,1]){
+      const pillar=(z1,z2,w,part)=>{
+        const x=d*(side+.009),tx=d*(top+.010);
+        const p=[x,low,z1-w],q=[x,low,z1+w],v=[tx,high,z2+w],k=[tx,high,z2-w];
+        if(d>0)part.quad(p,k,v,q);else part.quad(p,q,v,k);
+      };
+      pillar(a,b,.056,cargo);pillar(e,c,.092,cargo);pillar(.20,.17,.048,trim);
+      // White center doors cleanly proud (+18 mm) of the recessed navy midsection.
+      cargo.box(d*(W-.058),.56,0,.036,.50,1.80,.012);
+      trim.box(d*(W-.036),.56,.16,.012,.48,.026,.004);
+      alloy.box(d*side,belt+.009,(a+e)/2,.028,.022,e-a);
+      paint.box(d*(W-.070),belt+.108,a+.30,.155,.096,.205,.038);
+      trim.box(d*(W-.038),belt-.115,-.14,.034,.038,.18,.012);
+      trim.box(d*(W-.038),belt-.105,.72,.034,.038,.17,.012);
+      trim.box(d*(W-.064),.235,(front+rear)/2,.11,.102,rear-front-.62,.032);
+    }
+    addWheelArches(trim,paint,base,.054,14,false);
+    // Sculpted bumpers, recessed mesh grille, rear diffuser and twin dual exhausts.
+    trim.box(0,.33,-L+.115,width-.22,.19,.21,.062);
+    trim.box(0,.33,L-.105,width-.20,.19,.20,.060);
+    trim.box(0,.56,-L+.052,.98,.19,.088,.036);
+    for(let j=0;j<2;j++)alloy.box(0,.52+j*.078,-L+.006,.86,.018,.016);
+    alloy.box(0,.265,L-.022,1.18,.042,.040,.014);
+    // Aggressive matte-steel front push bumper / bullbar.
+    trim.box(0,.66,-L-.032,.84,.058,.062,.016);
+    trim.box(0,.42,-L-.040,.92,.064,.068,.018);
+    for(const d of [-1,1]){
+      slantBox(trim,d*.36,.54,-L-.038,.092,.44,.12,.14,.024);
+      alloy.box(d*.36,.54,-L-.092,.048,.34,.024,.008);
+      trim.box(d*.62,.56,-L-.015,.36,.042,.054,.014);
+      trim.box(d*.78,.46,-L+.005,.052,.22,.062,.014);
+    }
+    // Low rear decklid spoiler, taillight surround, plate, dual chrome exhausts.
+    trim.box(0,.73,L-.066,width-.20,.145,.104,.038);
+    tail.box(0,.73,L-.018,1.52,.044,.032,.010);
+    alloy.box(0,.58,L-.024,.40,.124,.040,.018);
+    wing.box(0,.985,L-.23,1.62,.056,.235,.020);
+    for(const d of [-1,1]){
+      const blink=d<0?parts.left:parts.right;
+      trim.box(d*.55,.92,L-.23,.068,.12,.14,.018);
+      alloy.box(d*.52,.245,L-.022,.072,.064,.12,.024);
+      alloy.box(d*.62,.245,L-.022,.072,.064,.12,.024);
+      head.box(d*(W-.29),.58,-L+.054,.35,.102,.108,.026,d*.065);
+      fog.box(d*(W-.28),.33,-L+.020,.21,.056,.042,.020);
+      blink.box(d*(W-.095),.58,-L+.064,.13,.105,.155,.022);
+      blink.box(d*(W-.086),.73,L-.052,.158,.138,.138,.024);
+      blink.box(d*(W+.004),belt+.108,a+.30,.028,.034,.15,.008);
+      tail.box(d*(W-.30),.73,L-.038,.30,.104,.082,.024);
+    }
+    stop.box(0,.945,1.70,.78,.066,.054,.016);
+    // Aerodynamic roof lightbar: mounts, center metallic pod, left red / right blue halves.
+    trim.box(0,1.415,.04,1.22,.042,.24,.014);
+    alloy.box(0,1.475,.04,.30,.108,.31,.030);
+    trim.box(0,1.535,.04,.26,.024,.26,.008);
+    for(const d of [-1,1])trim.box(d*.54,1.395,.04,.11,.055,.22,.014);
+    strobeRed.box(-.38,1.475,.04,.44,.106,.30,.032);
+    strobeBlue.box(.38,1.475,.04,.44,.106,.30,.032);
+    return pack(parts);
+  }
+
+  if(type==='bus'){
+    const parts={};
+    for(const n of ['paint','cargo','glass','trim','alloy','head','fog','tail','stop','left','right','ledAmber'])parts[n]=new Panels();
+    const {paint,cargo,glass,trim,alloy,head,fog,tail,stop,ledAmber}=parts;
+    const base=.34,Wb=W-.046,Wg=Wb-.034;
+    // Lower deck painted body skirt and solid rear engine bay.
+    shell(paint,base,[
+      [-L+.08,Wb-.11,1.14,.11],[-L+.28,Wb,1.16,.12],
+      [L-.28,Wb,1.16,.12],[L-.08,Wb-.08,1.14,.10]
+    ]);
+    shell(paint,1.12,[
+      [3.36,Wb,1.90,.08],[L-.26,Wb,1.90,.09],[L-.08,Wb-.08,1.89,.08]
+    ]);
+    // Lower recessed panoramic side windows + driver windshield.
+    shell(glass,1.15,[
+      [-L+.15,Wb-.13,1.87,.07],[-L+.32,Wg,1.88,.06],
+      [3.36,Wg,1.88,.06],[3.40,Wg-.02,1.87,.06]
+    ]);
+    // Contrasting cream inter-deck belt molding wrapping all 4 sides.
+    shell(cargo,1.87,[
+      [-L+.09,Wb-.09,2.04,.05],[-L+.28,Wb+.010,2.04,.05],
+      [L-.26,Wb+.010,2.04,.05],[L-.07,Wb-.07,2.04,.05]
+    ]);
+    // Upper deck painted sill, recessed panoramic glazing, beveled brow, and cream roof cap.
+    shell(paint,2.03,[
+      [-L+.12,Wb-.10,2.26,.06],[-L+.34,Wb-.005,2.26,.06],
+      [L-.26,Wb-.005,2.26,.06],[L-.09,Wb-.08,2.26,.06]
+    ]);
+    shell(glass,2.25,[
+      [-L+.20,Wb-.13,3.14,.07],[-L+.38,Wg-.01,3.16,.06],
+      [L-.32,Wg-.01,3.16,.06],[L-.14,Wb-.11,3.14,.06]
+    ]);
+    shell(paint,3.15,[
+      [-L+.21,Wb-.12,3.35,.07],[-L+.46,Wb-.02,3.43,.08],
+      [L-.30,Wb-.02,3.43,.08],[L-.13,Wb-.10,3.38,.07]
+    ]);
+    shell(cargo,3.41,[
+      [-L+.48,Wb-.18,3.53,.05],[-L+.72,Wb-.12,3.55,.05],
+      [L-.55,Wb-.12,3.55,.05],[L-.35,Wb-.18,3.53,.05]
+    ]);
+    // 3 sculpted roof HVAC pods with recessed dark intake louvers.
+    for(const z of [-2.15,.15,2.45]){
+      cargo.box(0,3.575,z,1.44,.15,1.32,.055);
+      for(const d of [-1,1])trim.box(d*.38,3.642,z,.44,.024,.88,.008);
+    }
+    // 5 recessed window bays per side on both lower and upper decks, corner posts & coach mirrors.
+    const mullions=[-3.85,-2.42,-0.99,.44,1.87,3.30];
+    for(const d of [-1,1]){
+      paint.box(d*(Wb-.05),1.52,-L+.22,.16,.76,.22,.04);
+      paint.box(d*(Wb-.05),2.71,-L+.28,.16,.92,.24,.04);
+      paint.box(d*(Wb-.05),2.71,L-.22,.16,.92,.24,.04);
+      for(const mz of mullions){
+        trim.box(d*(Wb-.012),1.515,mz,.058,.74,.095,.012);
+        trim.box(d*(Wb-.014),2.705,mz,.058,.91,.095,.012);
+      }
+      // Horizontal window frames, side rub strip, and curb door divider.
+      trim.box(d*(Wb-.010),1.16,-.28,.044,.048,7.32,.010);
+      trim.box(d*(Wb-.010),1.86,-.28,.044,.044,7.32,.010);
+      trim.box(d*(Wb-.012),2.26,.04,.044,.048,8.12,.010);
+      trim.box(d*(Wb-.012),3.15,.04,.044,.048,8.12,.010);
+      trim.box(d*(Wb+.004),.78,0,.032,.068,8.15,.010);
+      // Extended side coach mirrors on upper & lower stalks.
+      trim.box(d*(W+.11),1.56,-L+.26,.076,.34,.15,.020);
+      alloy.box(d*(W+.085),1.56,-L+.29,.024,.28,.08,.006);
+      trim.box(d*(W+.02),1.73,-L+.26,.22,.034,.042,.008);
+      trim.box(d*(W+.02),1.38,-L+.26,.22,.034,.042,.008);
+    }
+    // Front driver windshield center divider, wipers & glowing amber LED destination sign.
+    trim.box(0,1.51,-L+.13,.068,.72,.055,.012);
+    trim.box(0,3.26,-L+.22,1.62,.24,.10,.028);
+    ledAmber.box(0,3.26,-L+.175,1.42,.15,.045,.014);
+    trim.box(0,2.13,-L+.10,1.16,.17,.08,.022);
+    ledAmber.box(0,2.13,-L+.065,.96,.10,.035,.010);
+    // Curved wheel arches exposing all 4 large r=0.46 transit wheels.
+    addWheelArches(trim,trim,base,.082,14,false);
+    // Front bumper, radiator grille, headlights, fogs, turn signals, clearance lamps.
+    trim.box(0,.46,-L+.09,width-.16,.24,.18,.055);
+    trim.box(0,.80,-L+.07,1.22,.26,.09,.032);
+    for(let j=0;j<3;j++)alloy.box(0,.72+j*.078,-L+.022,1.08,.024,.020);
+    // Detailed rear face: bumper, step, engine louver slats, plate, rear window frame, vertical taillights.
+    trim.box(0,.46,L-.09,width-.14,.24,.18,.055);
+    alloy.box(0,.57,L-.02,1.68,.038,.055,.010);
+    trim.box(0,.95,L-.075,1.48,.58,.065,.022);
+    for(let j=0;j<5;j++)alloy.box(0,.73+j*.108,L-.040,1.34,.032,.024,.008);
+    trim.box(0,1.46,L-.065,.58,.20,.052,.016);
+    alloy.box(0,1.46,L-.035,.46,.13,.028,.008);
+    // Upper rear tinted window frame pillars + crossbars.
+    for(const d of [-1,1])trim.box(d*.89,2.71,L-.13,.09,.89,.065,.016);
+    trim.box(0,3.14,L-.13,1.86,.075,.065,.016);
+    trim.box(0,2.27,L-.13,1.86,.075,.065,.016);
+    stop.box(0,2.06,L-.055,.98,.092,.068,.018);
+    tail.box(0,3.36,L-.12,.22,.072,.062,.016);
+    for(const d of [-1,1]){
+      const blink=d<0?parts.left:parts.right;
+      head.box(d*.86,.74,-L+.065,.30,.14,.10,.028);
+      fog.box(d*.86,.46,-L+.015,.22,.075,.045,.020);
+      blink.box(d*1.03,.74,-L+.075,.11,.14,.14,.020);
+      head.box(d*.92,3.34,-L+.22,.16,.072,.072,.016);
+      // Tall dual-column vertical rear taillight assembly + stacked amber blinker + roof marker.
+      trim.box(d*.95,1.22,L-.068,.20,1.18,.085,.026);
+      tail.box(d*.95,1.08,L-.024,.12,.84,.058,.018);
+      blink.box(d*.95,1.65,L-.022,.12,.22,.064,.018);
+      tail.box(d*.88,3.35,L-.12,.18,.078,.068,.018);
+    }
+    return pack(parts);
+  }
+
+  if(type==='ramp'){
+    const parts={};
+    for(const n of ['paint','glass','trim','alloy','head','fog','tail','stop','left','right','strobeRed','strobeBlue','rampGlow','rampGlowAlt'])parts[n]=new Panels();
+    const {paint,glass,trim,alloy,head,fog,tail,stop,strobeRed,strobeBlue,rampGlow,rampGlowAlt}=parts;
+    const Wcab=W-.048,wt=W-.135;
+    // Sculpted cab-over-engine (COE) safety yellow utility cab (z: -3.66 .. -1.56, y: 0.40 .. 2.03).
+    shell(paint,.40,[
+      [-3.66,Wcab-.09,1.24,.09],[-3.46,Wcab,1.28,.10],
+      [-1.72,Wcab,1.28,.09],[-1.56,Wcab-.04,1.26,.08]
+    ]);
+    const wLow=W-.072;
+    glass.join(
+      [[-wt,1.91,-3.28],[wt,1.91,-3.28],[wt,1.91,-1.68],[-wt,1.91,-1.68]],
+      [[-wLow,1.25,-3.56],[wLow,1.25,-3.56],[wLow,1.25,-1.66],[-wLow,1.25,-1.66]]
+    );
+    shell(paint,1.89,[
+      [-3.32,wt+.02,2.00,.04],[-3.12,wt+.01,2.03,.05],
+      [-1.76,wt+.01,2.03,.05],[-1.60,wt+.02,1.99,.04]
+    ]);
+    // Solid rear cab wall + heavy steel headache rack / rollbar.
+    paint.box(0,1.60,-1.62,width-.18,.78,.14,.035);
+    trim.box(0,1.66,-1.54,1.10,.34,.045,.012);
+    trim.box(0,2.01,-1.48,1.92,.09,.09,.022);
+    for(const d of [-1,1]){
+      trim.box(d*.92,1.68,-1.48,.09,.74,.09,.020);
+      trim.box(d*.46,1.80,-1.48,.05,.46,.05,.012);
+      // Cab A-pillars, rear door posts, door handles, side boarding steps & tall truck mirrors.
+      const p=[d*(wLow+.01),1.25,-3.56-.05],q=[d*(wLow+.01),1.25,-3.56+.06];
+      const v=[d*(wt+.01),1.91,-3.28+.06],k=[d*(wt+.01),1.91,-3.28-.05];
+      if(d>0)paint.quad(p,k,v,q);else paint.quad(p,q,v,k);
+      trim.box(d*(Wcab-.004),1.58,-1.72,.05,.66,.12,.014);
+      trim.box(d*(Wcab+.002),1.05,-2.15,.038,.045,.18,.012);
+      trim.box(d*(Wcab-.01),.52,-3.08,.09,.22,.46,.020);
+      alloy.box(d*(Wcab+.005),.46,-3.08,.075,.036,.38,.008);
+      trim.box(d*(W+.10),1.56,-3.36,.075,.38,.14,.020);
+      trim.box(d*(W+.01),1.76,-3.36,.20,.032,.038,.008);
+      trim.box(d*(W+.01),1.36,-3.36,.20,.032,.038,.008);
+      // Dual amber roof warning beacons (top at y = 2.15 = H).
+      trim.box(d*.56,2.045,-2.36,.22,.036,.22,.010);
+    }
+    strobeRed.box(-.56,2.105,-2.36,.17,.092,.17,.042);
+    strobeBlue.box(.56,2.105,-2.36,.17,.092,.17,.042);
+    // Front utility bumper, tow hooks, recessed dark radiator grille with horizontal chrome slats.
+    trim.box(0,.52,-3.64,width-.08,.24,.22,.048);
+    trim.box(0,.90,-3.65,1.46,.34,.10,.032);
+    for(let j=0;j<3;j++)alloy.box(0,.80+j*.098,-3.695,1.32,.028,.020);
+    for(const d of [-1,1]){
+      const blink=d<0?parts.left:parts.right;
+      alloy.box(d*.54,.50,-3.74,.09,.06,.06,.014);
+      head.box(d*.88,.76,-3.65,.28,.16,.10,.026);
+      fog.box(d*.88,.52,-3.72,.20,.07,.045,.018);
+      blink.box(d*1.04,.84,-3.60,.10,.15,.16,.020);
+    }
+    // Ramp slope constants (z=+3.66, y=0.14 -> z=-1.42, y=1.48).
+    const zFront=-1.42,zRear=3.66,yFront=1.43,yRear=.11;
+    const dz=zRear-zFront,dy=yFront-yRear;
+    const slopeLen=Math.hypot(dz,dy),pitch=Math.atan2(dy,dz);
+    const zMid=(zFront+zRear)*.5,yMid=(yFront+yRear)*.5;
+    // Heavy matte-steel chassis side beams (strictly below deck), fuel tank, toolbox & tapered bed skirts.
+    for(const d of [-1,1]){
+      trim.box(d*.76,.48,-.15,.14,.18,3.00,.024);
+      slantBox(paint,d*(W-.075),1.04,.02,.12,.30,2.98,pitch,.026);
+    }
+    alloy.box(-.86,.52,-.34,.32,.32,1.14,.080);
+    trim.box(.86,.52,-.34,.32,.32,1.14,.030);
+    // Rear wheel fender pods clearing the r=0.41 rear tires cleanly while flanking the sunken ramp chute.
+    for(const d of [-1,1]){
+      trim.box(d*.975,.91,rear,.24,.14,1.06,.035);
+      paint.box(d*.975,.97,rear,.20,.05,1.00,.018);
+      trim.box(d*.975,.58,rear-.52,.22,.56,.08,.018);
+      trim.box(d*.975,.58,rear+.54,.22,.56,.08,.018);
+    }
+    addWheelArches(trim,trim,.40,.068,14,false,[front]);
+    addWheelArches(trim,trim,.34,.072,14,false,[rear]);
+    // Sculpted, drivable slanted steel flatbed ramp (z=+3.66, y=0.14 -> z=-1.42, y=1.48).
+    slantBox(trim,0,yMid,zMid,1.64,.10,slopeLen,pitch,.020);
+    // Beveled alloy traction tail lip at ground entry.
+    slantBox(alloy,0,.12,3.58,1.62,.045,.28,pitch+.08,.012);
+    // Raised structural side rails along the slanted ramp deck (strictly inside rear tires).
+    for(const d of [-1,1]){
+      slantBox(trim,d*.835,yMid+.045,zMid,.072,.20,slopeLen,pitch,.016);
+      slantBox(alloy,d*.835,yMid+.145,zMid,.082,.048,slopeLen,pitch,.012);
+      slantBox(rampGlow,d*.785,yMid+.082,zMid,.028,.036,slopeLen-.35,pitch,.008);
+    }
+    // 4 bold glowing forward-pointing chevron arrows embedded cleanly (+16 mm above deck normal).
+    const chevZ=[1.78,.62,-.54,-1.70];
+    for(let i=0;i<chevZ.length;i++){
+      const lz=chevZ[i];
+      const cx=0,cy=yMid-lz*Math.sin(pitch),cz=zMid+lz*Math.cos(pitch);
+      addChevron(i&1?rampGlowAlt:rampGlow,cx,cy,cz,pitch,.62,.34,.26,.22,.024,.066);
+    }
+    // Open-center rear tail corner bumpers (keeps center ramp chute unobstructed) & hazard taillight pods.
+    for(const d of [-1,1]){
+      const blink=d<0?parts.left:parts.right;
+      trim.box(d*.97,.22,3.58,.26,.16,.18,.024);
+      trim.box(d*.975,.54,rear+.60,.24,.24,.08,.022);
+      tail.box(d*.95,.54,rear+.635,.10,.14,.045,.014);
+      stop.box(d*.95,.66,rear+.635,.12,.06,.045,.012);
+      blink.box(d*1.04,.54,rear+.635,.075,.14,.045,.014);
+      tail.box(d*.94,.22,3.66,.16,.09,.055,.016);
+      blink.box(d*1.03,.22,3.66,.07,.09,.055,.014);
+    }
+    return pack(parts);
+  }
+
+  const suv=type==='suv',gt=type==='coupe',van=type==='van';
+  const parts={};
+  for(const name of ['paint','glass','trim','alloy','head','fog','tail','stop','left','right'])parts[name]=new Panels();
+  const {paint,glass,trim,alloy,head,fog,tail,stop}=parts;
   const belt=van?1.12:suv?1.06:gt?.77:.88;
   const roof=van?2.04:suv?H-.105:H;
   const side=W-.082;
@@ -224,12 +589,22 @@ function createFleet(scene,fx,u){
     materials.add(mat);return mat;
   }
   const finishes=paints.map(color=>cel(color,.27,.41));
+  const patrolPaint=cel('#162238',.27,.48);
+  const busPaints=['#1c7a66','#255b8a','#b53238'].map(color=>cel(color,.27,.38));
+  const rampPaint=cel('#e0911b',.27,.36);
   const surfaces={
     paint:finishes[0],glass:cel('#244052',.53,.82),trim:cel('#263340',.14,.11),
     alloy:cel('#bdc8c6',.67,.63),cargo:cel('#e8e5d9',.39,.17),wing:cel('#31405a',.86,.62),
-    fog:cel('#d4ad74',.77,.13,'#ffbe50'),stop:cel('#771b2e',.77),left:cel('#a66428',.77)
+    fog:cel('#d4ad74',.77,.13,'#ffbe50'),stop:cel('#771b2e',.77),left:cel('#a66428',.77),
+    ledAmber:cel('#ffab22',.77,.16,'#ff9a14',6.5)
   };
   surfaces.right=surfaces.left;
+  surfaces.strobeRed=cel('#ff1c32',.77,.28,'#ff1c32',14);
+  surfaces.strobeBlue=cel('#1890ff',.77,.28,'#1890ff',14);
+  surfaces.rampGlow=cel('#8cfce0',.77,.18,'#58ffd2',11.5);
+  surfaces.rampGlowAlt=cel('#f4c44e',.77,.18,'#ffae24',5.2);
+  const strobeRedOff=cel('#5c1622',.77,.52),strobeBlueOff=cel('#143b66',.77,.52),amberOff=cel('#694514',.77,.42);
+  const rampGlowDim=cel('#d99f26',.77,.18,'#ffae24',3.6);
   const bright=cel('#ff261c',.77,0,'#ff0e18',13.2),amber=cel('#ffb228',.77,0,'#ff9400',9.8);
   const tire=cel('#1f2934',.14,.04),hub=cel('#a6b9c3',.66,.72);
   const plane=new T.PlaneGeometry(4.5,9).rotateX(-Math.PI/2);
@@ -268,7 +643,10 @@ function createFleet(scene,fx,u){
       parts[key].visible=!!geometry[key];
       if(geometry[key])parts[key].geometry=geometry[key];
     }
-    parts.paint.material=finishes[color];
+    parts.paint.material=spec.type==='patrol'?patrolPaint
+      :spec.type==='bus'?busPaints[color%busPaints.length]
+      :spec.type==='ramp'?rampPaint
+      :finishes[color];
     for(let i=0;i<4;i++){
       const wheel=axles[i];
       wheel.position.set((i&1?1:-1)*(spec.width/2-.125),spec.r,i<2?spec.front:spec.rear);
@@ -297,6 +675,17 @@ function createFleet(scene,fx,u){
       const spin=-(v.spin-(v.s-s)/spec.r);
       for(let j=0;j<4;j++)axles[j].rotation.x=spin;
       parts.stop.material=v.braking?bright:surfaces.stop;
+      const strobe=(Math.floor(u.uTime.value*7.5+v.slot)&1)===0;
+      if(spec.type==='ramp'){
+        parts.strobeRed.material=strobe?amber:amberOff;
+        parts.strobeBlue.material=strobe?amberOff:amber;
+      }else{
+        parts.strobeRed.material=strobe?surfaces.strobeRed:strobeRedOff;
+        parts.strobeBlue.material=strobe?strobeBlueOff:surfaces.strobeBlue;
+      }
+      const chase=(Math.floor(u.uTime.value*4.2+v.slot)&1)===0;
+      parts.rampGlow.material=chase?surfaces.rampGlow:rampGlowDim;
+      parts.rampGlowAlt.material=chase?rampGlowDim:surfaces.rampGlow;
       parts.tail.material=v.braking?bright:v.tail;
       const blink=v.signal!==0&&((v.clock+(v.state==='evading'?v.noticeTime:0))*2.4)%1<.56;
       parts.left.material=blink&&v.signal<0?amber:surfaces.left;
@@ -357,6 +746,36 @@ export function createTrafficSystem(scene,fxScene,u){
     const rest=mask&(mask-1);
     return count>2||(rest&(rest-1))!==0;
   }
+  const isTall = spec => spec && spec.height >= 2.4;
+  const RAMP_CLEAR_AHEAD = 85;
+  const ROADWORK_TAPER_LEAD = 20;
+  function roadworkApproachStart(s, lane) {
+    if (lane !== 0 && lane !== 3) return Infinity;
+    const baseCycle = Math.max(1, Math.floor((s - ROADWORK_ZONE_OFFSET - ROADWORK_ZONE_LENGTH) / ROUTE_PERIOD));
+    for (let c = baseCycle; c <= baseCycle + 2; c++) {
+      const rwLane = (c & 1) === 0 ? 0 : 3;
+      if (rwLane !== lane) continue;
+      const taperStart = c * ROUTE_PERIOD + ROADWORK_ZONE_OFFSET - ROADWORK_TAPER_LEAD;
+      const zoneEnd = c * ROUTE_PERIOD + ROADWORK_ZONE_OFFSET + ROADWORK_ZONE_LENGTH;
+      if (zoneEnd >= s - 10) return taperStart;
+    }
+    return Infinity;
+  }
+  function conflictsRampCorridor(s, lane, typeIndex, ignore = null) {
+    const bit = 1 << lane;
+    const spec = designs[typeIndex];
+    const tall = isTall(spec);
+    const ramp = spec.type === 'ramp';
+    if (!tall && !ramp) return false;
+    for (let j = 0; j < slots.length; j++) {
+      const b = slots[j];
+      if (!b.active || b === ignore || !(b.mask & bit)) continue;
+      if (ramp && isTall(b.spec) && b.s >= s - 6 && b.s <= s + RAMP_CLEAR_AHEAD) return true;
+      if (tall && b.spec.type === 'ramp' && s >= b.s - 6 && s <= b.s + RAMP_CLEAR_AHEAD) return true;
+    }
+    return false;
+  }
+
   // Test each possible rearmost car in a window containing the new reservation.
   function wouldWall(s,mask,self=null){
     for(let i=-1;i<slots.length;i++){
@@ -364,7 +783,7 @@ export function createTrafficSystem(scene,fxScene,u){
       const start=i<0?s:slots[i].s;
       if(start>s||s-start>wallSpan)continue;
       const checkRow=rules===modes.challenge&&s-start<=ROW_SPAN;
-      let lanes=mask,row=mask,count=1;
+      let lanes=mask|getRoadworkBlockedMask(start,75),row=mask,count=1;
       for(let j=0;j<slots.length;j++){
         const b=slots[j];
         if(!b.active||b===self||b.s<start||b.s-start>wallSpan)continue;
@@ -389,14 +808,25 @@ export function createTrafficSystem(scene,fxScene,u){
     fleet.fit(v,index,Math.floor(random()*paints.length));
     return v.slot;
   }
-  function reset(mode='casual',s=0,playerLane=1){
+  let lastSeed=83617;
+  function reset(mode='casual',s=0,playerLane=1,customSeed){
     if(mode!=='casual'&&mode!=='challenge')throw new RangeError('Invalid mode');
     for(let i=0;i<slots.length;i++)if(slots[i].active)release(slots[i]);
     wallSpan=SPAN;rules=modes[mode];capacity=rules.max;avoidances=steady=0;
-    seed=rules===modes.challenge?(Math.random()*4294967296)>>>0:83617;
+    if(Number.isInteger(customSeed)){
+      seed=(customSeed>>>0)||1;
+    }else{
+      seed=rules===modes.challenge?(Math.random()*4294967296)>>>0:83617;
+    }
+    lastSeed=seed;
     if(rules===modes.casual){
-      place(s+26,2,83,0);place(s+53,0,139,2);
-      place(s+83,0,89,1);place(s+130,3,70,3);
+      const safeLane=(station,l)=>{
+        const blocked=getRoadworkBlockedMask(station,75);
+        if(!(blocked&(1<<l)))return l;
+        return l===0?1:l===3?2:l;
+      };
+      place(s+26,safeLane(s+26,2),83,0);place(s+53,safeLane(s+53,0),139,2);
+      place(s+83,safeLane(s+83,0),89,1);place(s+130,safeLane(s+130,3),70,3);
     }else{
       let distance=34+random()*12;
       for(let i=0;i<8;i++){
@@ -410,14 +840,15 @@ export function createTrafficSystem(scene,fxScene,u){
     const dense=rules===modes.challenge;
     const roll=random(),band=roll<rules.slow?0:roll<rules.medium?2:4;
     const speed=T.MathUtils.lerp(rules.ranges[band],rules.ranges[band+1],random());
-    const type=band===4?2:band===0&&random()<.58?3:dense&&band===0?1:random()<.5?0:1;
+    let type=band===4?2:band===0&&random()<.58?3:dense&&band===0?1:random()<.5?0:1;
+    if(!opening){const special=random();if(special<.08)type=4;else if(special<.16)type=5;else if(special<.22)type=6;}
     if(opening){
       // Try every lane once, leaving the rider's immediate approach clear.
       const first=Math.floor(random()*LANE_COUNT);
       for(let i=0;i<LANE_COUNT;i++){
         const lane=(first+i)%LANE_COUNT;
         if(opening<75&&Math.abs(lane-playerLane)<.65)continue;
-        if(!wouldWall(playerS+opening,1<<lane)){
+        if(!(getRoadworkBlockedMask(playerS+opening,75)&(1<<lane))&&!conflictsRampCorridor(playerS+opening,lane,type)&&!wouldWall(playerS+opening,1<<lane)){
           place(playerS+opening,lane,speed,type);
           return;
         }
@@ -426,10 +857,10 @@ export function createTrafficSystem(scene,fxScene,u){
     }
     const behind=speed>kmh+8&&random()<.75;
     for(let i=0;i<(dense?24:12);i++){
-      const lane=band===4?Math.floor(random()*2):dense&&band===0&&i<2?2+Math.floor(random()*2):Math.floor(random()*LANE_COUNT);
+      const lane=type===6?1+Math.floor(random()*2):band===4?Math.floor(random()*2):dense&&band===0&&i<2?2+Math.floor(random()*2):Math.floor(random()*LANE_COUNT);
       const s=playerS+(behind?-71+random()*12:177+extension+random()*Math.min(dense?58:147,465-177-extension));
       const bit=1<<lane;
-      if(wouldWall(s,bit))continue;
+      if((getRoadworkBlockedMask(s,75)&bit)||conflictsRampCorridor(s,lane,type)||wouldWall(s,bit))continue;
       let safe=true;
       for(let j=0;j<slots.length;j++){
         const b=slots[j];
@@ -467,6 +898,13 @@ export function createTrafficSystem(scene,fxScene,u){
   function clearSide(v,lane,courtesy){
     if(lane<0||lane>=LANE_COUNT)return false;
     const bit=1<<lane;
+    if((getRoadworkBlockedMask(v.s,75)&bit)||(getRoadworkBlockedMask(v.s+60,35)&bit))return false;
+    if(isTall(v.spec)){
+      for(let i=0;i<slots.length;i++){
+        const b=slots[i];
+        if(b!==v&&b.active&&b.spec.type==='ramp'&&(b.mask&bit)&&v.s>=b.s-6&&v.s<=b.s+RAMP_CLEAR_AHEAD)return false;
+      }
+    }
     for(let i=0;i<slots.length;i++){
       const b=slots[i];
       if(b===v||!b.active||!(b.mask&bit))continue;
@@ -480,7 +918,12 @@ export function createTrafficSystem(scene,fxScene,u){
     v.clock=v.signal=0;v.state='cruising';
   }
   function plan(v,dt,playerS,playerLane,kmh){
+    if(v.spec.type==='ramp') { v.weaveIn=999; v.suddenBrakeLeft=0; v.suddenBrakeIn=999; }
     if(v.state==='signaling'){
+      // Abort any merge aimed into an upcoming closed roadwork lane immediately.
+      if((getRoadworkBlockedMask(v.s,75)|(getRoadworkBlockedMask(v.s+85,25)))&(1<<v.targetLane)){
+        finish(v,v.from);return;
+      }
       v.clock+=dt;
       if(v.clock+1e-9>=v.noticeTime){
         const clearance=Math.max(7.5,Math.max(0,kmh/3.6-v.v)*.45);
@@ -496,6 +939,15 @@ export function createTrafficSystem(scene,fxScene,u){
       v.lane=v.from+v.signal*t*t*(3-2*t);
       if(v.clock+1e-9>=CHANGE)finish(v,v.targetLane);
       return;
+    }
+    // High-priority roadwork merge: begin looking 165 m before taper cones & merge inward cleanly.
+    const rwStart=roadworkApproachStart(v.s,v.from);
+    if(!v.isTest&&v.spec.type!=='ramp'&&rwStart-v.s<=165){
+      const inward=v.from===0?1:v.from===3?2:-1;
+      if(inward>=0&&clearSide(v,inward,false)){
+        v.targetLane=inward;v.signal=inward-v.from;v.mask|=1<<inward;
+        v.noticeTime=rwStart-v.s<60?0.45:0.95;v.state='signaling';v.clock=0;return;
+      }
     }
     const relS=v.s-playerS;
     if(!v.isTest&&v.suddenBrakeLeft<=0&&relS>22&&relS<195&&v.v>52/3.6){
@@ -525,14 +977,14 @@ export function createTrafficSystem(scene,fxScene,u){
        relS>22&&relS<52&&kmh>v.v*3.6+10){
       v.considered=true;courtesy=random()<.09;
     }
-    if(!v.isTest){
+    if(!v.isTest&&v.spec.type!=='ramp'){
       v.weaveIn-=dt;
       if(!closing&&!courtesy&&v.suddenBrakeLeft<=0&&v.weaveIn<=0&&relS>18&&relS<235){
         v.weaveIn=3.5+random()*6.5;
         weave=random()<(rules===modes.challenge?.72:.50);
       }
     }
-    if(!closing&&!courtesy&&!weave)return;
+    if(v.spec.type==='ramp'||(!closing&&!courtesy&&!weave))return;
     let lane=-1;
     if(weave){
       const dir=random()<.5?-1:1;
@@ -558,7 +1010,8 @@ export function createTrafficSystem(scene,fxScene,u){
     for(let j=i-1;j>=0;j--){
       const b=order[j],gap=b.prevS-v.prevS;
       if(b.mask&v.mask){
-        const space=(v.spec.length+b.spec.length)*.5+2;
+        let space=(v.spec.length+b.spec.length)*.5+2;
+        if(v.spec.type==='ramp'&&isTall(b.spec))space=Math.max(space,RAMP_CLEAR_AHEAD);
         limit=Math.min(limit,b.s-space);
         desired=Math.min(desired,b.v+Math.max(0,gap-space-2)/LOOK);
       }
@@ -574,6 +1027,18 @@ export function createTrafficSystem(scene,fxScene,u){
         const guard=wall&&rules===modes.challenge&&gap<span?SPAN:span;
         if(gap>=guard)limit=Math.min(limit,b.s-guard-.001);
         desired=Math.min(desired,Math.max(0,b.v+(gap-span-1)/LOOK));
+      }
+    }
+    // Hard physical roadwork barrier: any car still reserving a closed outer lane MUST yield before the taper cones.
+    if(!v.isTest&&(v.from===0||v.from===3)){
+      const rwTaper=roadworkApproachStart(v.s,v.from);
+      if(rwTaper!==Infinity){
+        const stopAt=rwTaper-2-v.spec.length*.5;
+        const distToStop=stopAt-v.s;
+        if(distToStop<95){
+          limit=Math.min(limit,stopAt);
+          desired=Math.min(desired,Math.max(0,distToStop/1.8));
+        }
       }
     }
     let maxDecel=11,suddenActive=false;
@@ -612,7 +1077,9 @@ export function createTrafficSystem(scene,fxScene,u){
     const far=playerS+Math.min(465,360+extension);
     for(let i=0;i<n;i++){
       const v=order[i];move(v,i,dt);
-      if(v.s<playerS-75||v.s>far)release(v);
+      // Guarantee no non-test car ever remains inside a closed roadwork lane [startS - 20, endS].
+      const inClosed=!v.isTest&&((v.mask&getRoadworkBlockedMask(v.s+ROADWORK_TAPER_LEAD*.5,ROADWORK_TAPER_LEAD*.5))!==0);
+      if(inClosed||v.s<playerS-75||v.s>far)release(v);
     }
     spawnIn-=dt;
     if(spawnIn<=0&&active<capacity){spawn(playerS,kmh,extension);spawnIn=nextInterval(kmh);}
@@ -637,6 +1104,7 @@ export function createTrafficSystem(scene,fxScene,u){
   reset();
   return {slots,reset,step,spawnTrafficTest,clearRecovery,snapshot,recenter,dispose,
     present(alpha,weather){fleet.present(slots,alpha,weather);},
+    get seed(){return lastSeed;},
     // On deceleration retire the extra cars naturally, never pop them out in view.
     get max(){return Math.max(capacity,active);},get active(){return active;},get avoidances(){return avoidances;}};
 }

@@ -3,7 +3,7 @@ export const LAOSJI_TARGET = 5_000_000;
 const BEST_KEY = 'highway-atlas-challenge-best-v1';
 
 const RUNS_KEY = 'highway-atlas-challenge-runs-v1';
-export const RUN_LIMIT = 5;
+export const RUN_LIMIT = 3;
 
 export function isRun(run) {
   return typeof run?.id === 'string' && /^[a-z0-9-]{1,40}$/i.test(run.id) &&
@@ -60,16 +60,18 @@ export function createChallengeRecord({ readOnly = false, local = true } = {}) {
       flush();
     },
     finish(points) {
-      if (readOnly || !Number.isSafeInteger(points) || points <= 0) return;
+      if (readOnly || !Number.isSafeInteger(points) || points <= 0) return null;
       const at = Date.now();
       const id = globalThis.crypto?.randomUUID?.() ?? at.toString(36) + '-' + Math.random().toString(36).slice(2);
-      runs = mergeRuns(runs, local ? loadRuns() : [], [{ id, score: points, at }]);
+      const entry = { id, score: points, at };
+      runs = mergeRuns(runs, local ? loadRuns() : [], [entry]);
       best = Math.max(best, runs[0].score);
       flush();
       if (local) {
         try { localStorage.setItem(RUNS_KEY, JSON.stringify(runs)); }
         catch { /* Keep the list for this session. */ }
       }
+      return entry;
     },
     update(score, time) {
       const points = Math.round(score);

@@ -28,7 +28,8 @@ export function frameUniforms() {
   const u = {}, uShadowMatrix0 = uniform(new T.Matrix4());
   for (const name of ['Graffiti','Day','Moon','Flash','Time','Wet','Snow','Fog','Rooms','Lamps','Shelter',
     'Sunset','Wind','Rain','Thunder','FallSpeed','Flakes','Haze','Clouds','CloudBright','SpeedNorm',
-    'Overdrive','OverdrivePulse','Overload','OverloadPulse','OverloadExtreme','OverloadBrake','OverloadThrust','OverloadThrustPulse']) {
+    'Overdrive','OverdrivePulse','Overload','OverloadPulse','OverloadExtreme','OverloadBrake','OverloadThrust','OverloadThrustPulse',
+    'BeatPulse','BeatEnergy','SyncPulse','DraftCharge','SlingshotPulse']) {
     u['u'+name] = uniform(0);
   }
   for (const name of ['Top','Mid','Rim','Mist']) u['u'+name] = uniform(new T.Color());
@@ -405,7 +406,8 @@ export function createCelMRTMaterial(u, { color='#237c68', id=.2, protect=true, 
   neon=false, side=T.FrontSide }={}) {
   return raw(meshVertex, surface + `
 uniform vec3 uBase,uEmission,uSpecColor,uRimColor;
-uniform float uOverdrive,uOverdrivePulse,uNeon,uOverload,uOverloadExtreme;
+uniform float uHaze;
+uniform float uOverdrive,uOverdrivePulse,uNeon,uOverload,uOverloadExtreme,uBeatPulse,uBeatEnergy;
 uniform float uPart,uProtect,uSpeedProtect,uGlow,uLamp,uLamps,uFinish,uLocalFinish,uSpec,uRimStrength,uPulse;
 void main(){
   vec3 n=normalize(vNormal)*(gl_FrontFacing?1.:-1.);
@@ -442,6 +444,7 @@ void main(){
   c+=vec3(.12,.22,.28)*uShelter*(.26+edge*edge*.74);
   c+=localLighting(vWorld,n,eye,base,mix(.72,.24,clamp(uSpec,0.,1.)),.10+.76*uSpec);
   vec3 emission=uEmission;
+  if(uGlow>.5 && uBase.r>uBase.g*1.6) emission*=1.+.55*uHaze;
   if(uNeon>.5 && uOverdrive>0.){
     float flow=.5+.5*sin(vLocal.y*14.+vLocal.z*9.-uTime*17.);
     emission=mix(emission,mix(vec3(.46,.07,1.4),vec3(.02,1.2,1.7),flow),smoothstep(0.,.38,uOverdrive));
@@ -454,7 +457,8 @@ void main(){
     }
     c+=vec3(1.15,.125,.012)*uOverload*edge*edge*(.62+.38*uOverloadExtreme);
   }
-  c+=emission*uGlow*mix(1.,uLamps,uLamp)*(1.-uPulse+uPulse*sin(uTime*2.));
+  float beatNeon=1.+(uNeon>.5?.28*uBeatPulse+.14*uBeatEnergy:0.);
+  c+=emission*uGlow*mix(1.,uLamps,uLamp)*(1.-uPulse+uPulse*sin(uTime*2.))*beatNeon;
   if(uSpeedProtect>.5 && uOverdrivePulse>.001){
     c+=mix(vec3(.09,.68,.95),vec3(1.3,.79,.16),smoothstep(.2,.9,n.y))
        *(.10+.96*edge*edge)*uOverdrivePulse*(1.-uOverload);
@@ -1320,14 +1324,16 @@ void main(){
 
 export function createBillboardMRTMaterial(u,map){
   return raw(uvVertex,surface+`
-in vec2 vUv;uniform sampler2D tPanel;uniform float uLamps;
+in vec2 vUv;uniform sampler2D tPanel;uniform float uLamps,uBeatPulse,uBeatEnergy;
 void main(){
   vec3 ink=texture(tPanel,vUv).rgb;
   float bright=max(ink.r,max(ink.g,ink.b));
   // Preserve dark keylines and keep the white paper below the signal lights.
   float sunFactor=shade()*cloudShadow();
   float lamp=.82+uDay*(.21+.16*max(dot(uLight,vNormal),0.))*sunFactor+uLamps*(.41+.37*bright);
+  float resonance=1.+(.16*uBeatPulse+.10*uBeatEnergy)*(.35+.65*uLamps);
   vec3 c=ink*lamp+uFlash*vec3(.04,.06,.08)*sunFactor;
+  c+=ink*max(0.,lamp-.82)*(resonance-1.);
   pc_fragColor=vec4(atmosphere(c,0.),1.);gAux=vec4(0.,0.,1.,0.);
 }`,{...u,tPanel:uniform(map)});
 }
@@ -1663,11 +1669,12 @@ void main(){
 export function createMarkerMaterial(u){
   return raw(meshVertex.replace('out vec3 vWorld','in vec3 color; out vec3 vTint; out vec3 vWorld')
     .replace('vWorld=w.xyz','vTint=color;vWorld=w.xyz'),surface+`
-in vec3 vTint;uniform float uLamps,uWet;
+in vec3 vTint;uniform float uLamps,uWet,uBeatPulse;
 void main(){
   float beacon=step(vTint.g,.06);
   float lamps=max(uLamps,uShelter*.92);
   float power=mix(.45+1.35*lamps+.45*uWet,.35+2.5*pow(max(.5+.5*cos(uTime*4.),1e-6),6.),beacon);
+  power*=1.+.22*uBeatPulse*(1.-beacon);
   pc_fragColor=vec4(atmosphere(vTint*power,0.),1.);gAux=vec4(0.,0.,1.,0.);
 }`,u,{side:T.DoubleSide});
 }
@@ -1676,10 +1683,10 @@ export function createLampHalo(u){
 in vec3 position;in vec2 uv;out vec2 vUV;uniform mat4 modelViewMatrix,projectionMatrix;
 void main(){vUV=uv;vec4 eye=modelViewMatrix*vec4(position,1.);
   eye.xy+=(uv-.5)*2.15;eye.z+=.12;gl_Position=projectionMatrix*eye;}`,
-  precision+fxDepth+`in vec2 vUV;uniform float uLamps,uShelter;out vec4 result;
+  precision+fxDepth+`in vec2 vUV;uniform float uLamps,uShelter,uBeatPulse;out vec4 result;
 void main(){float r=length(vUV-.5)*2.;
   vec3 tint=mix(vec3(1.,.75,.44),vec3(.38,.91,1.),uShelter);
-  result=vec4(tint,max(0.,exp(-r*r*6.)-.0025)*max(uLamps,uShelter*.92)*.38*softVisibility(.10));}`,
+  result=vec4(tint,max(0.,exp(-r*r*6.)-.0025)*max(uLamps,uShelter*.92)*.38*(1.+.24*uBeatPulse)*softVisibility(.10));}`,
   u,{transparent:true,depthTest:false,depthWrite:false,blending:T.AdditiveBlending});
 }
 
@@ -1738,7 +1745,7 @@ export function createGroundPoolFXMaterial(u, { color='#22ffd8', intensity=.5, f
   return raw(uvVertex, precision+fxDepth+`
 in vec2 vUv;in vec3 vWorld,vNormal,vLocal;
 uniform vec3 uColor;
-uniform float uIntensity,uFalloff,uSoftSpan,uWet,uFog;
+uniform float uIntensity,uFalloff,uSoftSpan,uWet,uFog,uBeatPulse;
 out vec4 result;
 void main(){
   if(uIntensity<=.001) discard;
@@ -1747,11 +1754,48 @@ void main(){
   if(r2>=1.) discard;
   float glow=exp(-r2*uFalloff)*(1.-smoothstep(.18,1.,sqrt(r2)));
   float wetBoost=1.+uWet*.82+uFog*.25;
-  float a=clamp(glow*uIntensity*wetBoost,0.,1.)*softVisibility(uSoftSpan);
+  float a=clamp(glow*uIntensity*wetBoost*(1.+.22*uBeatPulse),0.,1.)*softVisibility(uSoftSpan);
   result=vec4(clamp(uColor*1.55,0.,6.),a);
 }`, { ...u, uColor:uniform(new T.Color(color)), uIntensity:uniform(intensity),
     uFalloff:uniform(falloff), uSoftSpan:uniform(softSpan) },
   { transparent:true, depthWrite:false, depthTest:false, blending:T.AdditiveBlending, side:T.DoubleSide });
+}
+
+// Sleek dual-ridge aerodynamic slipstream ribbon with cyan airflow streaks & gold-cyan slingshot surge.
+export function createDraftRibbonFXMaterial(u, phase=0) {
+  return raw(precision+`
+in vec3 position;
+in vec2 uv;
+uniform mat4 modelViewMatrix,projectionMatrix;
+out vec2 vUv;
+void main(){
+  vUv=uv;
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+}`, precision+fxDepth+`
+in vec2 vUv;
+uniform float uTime,uPhase,uDraftCharge,uSlingshotPulse;
+out vec4 result;
+void main(){
+  float sling=clamp(uSlingshotPulse,0.,1.);
+  float intensity=max(uDraftCharge,sling*1.25);
+  if(intensity<=.01) discard;
+  float ends=smoothstep(0.,.14,vUv.y)*(1.-smoothstep(.64,1.,vUv.y));
+  float waveA=.5+.5*cos(vUv.y*18.-(uTime*15.+uPhase));
+  float waveB=.5+.5*cos(vUv.y*34.-(uTime*26.+uPhase*1.7));
+  float flow=.32+.46*waveA+.22*waveB;
+  float edge=abs(vUv.x*2.-1.);
+  float core=1.-smoothstep(.08,.30+.14*waveA,edge);
+  float fringe=1.-smoothstep(.12,1.,edge);
+  float a=ends*intensity*(.76*core+.34*fringe)*flow*softVisibility(.04);
+  vec3 draftOuter=vec3(.08,1.25,1.85);
+  vec3 draftCore=vec3(1.15,2.15,2.45);
+  vec3 slingCol=mix(vec3(.25,1.85,2.2),vec3(2.35,1.82,.35),core);
+  vec3 col=mix(mix(draftOuter,draftCore,core),slingCol,sling*.75);
+  result=vec4(clamp(col,0.,4.),min(a,1.));
+}`, { ...u, uPhase:uniform(phase) }, {
+    transparent:true, depthWrite:false, depthTest:false, blending:T.AdditiveBlending,
+    side:T.DoubleSide, forceSinglePass:true
+  });
 }
 
 // 3D pulsing ghostfire exhaust plasma flame (fxScene, additive, blue-white core + pulsing jade outer flame).
@@ -1782,7 +1826,7 @@ void main(){
 }`, precision+fxDepth+`
 in vec2 vUv;in vec3 vWorld,vNormal;
 uniform vec3 cameraPosition;
-uniform float uTime,uTurbo,uIntensity,uPhase,uOverdrive,uOverdrivePulse,uOverload;
+uniform float uTime,uTurbo,uIntensity,uPhase,uOverdrive,uOverdrivePulse,uOverload,uFlameTintCore;
 uniform vec3 uFlameOuter,uFlameTurbo;
 out vec4 result;
 void main(){
@@ -1796,7 +1840,9 @@ void main(){
   float tongue=smoothstep(0.,.06,t)*pow(max(1.-t,1e-6),1.25-.35*uTurbo);
   float coreMask=(1.-smoothstep(.04,.65,t))*pow(max(body,1e-6),1.3);
   vec3 outerCol=mix(uFlameOuter,uFlameTurbo,uTurbo);
-  vec3 coreCol=vec3(2.3,3.7,4.5);
+  vec3 hueDir=outerCol/max(max(outerCol.r,max(outerCol.g,outerCol.b)),1e-4);
+  vec3 customCore=hueDir*2.35+vec3(.78,.72,.68);
+  vec3 coreCol=mix(vec3(2.3,3.7,4.5),customCore,uFlameTintCore);
   float stage=smoothstep(0.,.38,uOverdrive);
   float cell=t*(4.+2.*uOverdrive);
   float throat=abs(fract(cell)-.5);
@@ -1807,12 +1853,13 @@ void main(){
   coreMask=max(coreMask,stage*max(ring,.68*body*(1.-t)));
   pulse+=stage*(.12+.11*sin(uTime*84.-t*24.+uPhase)+.5*ring);
   tongue*=1.+stage*(t+.36*ring);
-  vec3 col=mix(outerCol,coreCol,coreMask)*pulse*streak*(.78+1.15*uIntensity);
+  float gain=mix(.78+1.15*uIntensity,.66+.86*uIntensity,uFlameTintCore);
+  vec3 col=mix(outerCol,coreCol,coreMask)*pulse*streak*gain;
   col+=vec3(2.7,1.75,.48)*uOverdrivePulse;
   float alpha=clamp(body*tongue*(.48+.48*uIntensity)*streak,0.,1.)*(1.-.88*uOverload)*softVisibility(.08);
   if(alpha<=.001) discard;
   result=vec4(clamp(col,0.,9.),alpha);
-}`, { ...u, uTurbo:uniform(0), uIntensity:uniform(.4), uPhase:uniform(phase),
+}`, { ...u, uTurbo:uniform(0), uIntensity:uniform(.4), uPhase:uniform(phase), uFlameTintCore:uniform(0),
     uFlameOuter:uniform(new T.Color(.04,1.35,1.15)), uFlameTurbo:uniform(new T.Color(.12,2.45,2.15)) },
   { transparent:true, depthWrite:false, depthTest:false, blending:T.AdditiveBlending, side:T.DoubleSide });
 }
@@ -1878,4 +1925,30 @@ void main(){
   vFacing=dot(viewN/max(length(viewN),1e-6),-viewPos.xyz/max(length(viewPos.xyz),1e-6));
   gl_Position=projectionMatrix*viewPos;
 }`);
+}
+
+// Crisp high-contrast anime hologram shader (fxScene only, NormalBlending FrontSide to avoid milky additive soup).
+export function createHoloGhostFXMaterial(u, { color = '#0a5e6b', edge = '#2cffdf', opacity = .78, additive = false } = {}) {
+  return raw(meshVertex, precision + fxDepth + `
+in vec3 vWorld,vNormal,vLocal;
+uniform vec3 cameraPosition,uColor,uEdge;
+uniform float uOpacity,uTime;
+out vec4 result;
+void main(){
+  if(uOpacity<=.001) discard;
+  vec3 n=vNormal/max(length(vNormal),1e-6)*(gl_FrontFacing?1.:-1.);
+  vec3 viewVec=cameraPosition-vWorld;
+  vec3 eye=viewVec/max(length(viewVec),1e-6);
+  float ndv=clamp(abs(dot(n,eye)),0.,1.);
+  float fres=pow(max(1.-ndv,1e-6),2.15);
+  float scan=.78+.22*sin(vWorld.y*38.-uTime*10.5);
+  float band=smoothstep(.88,1.,sin(vWorld.y*7.5-uTime*3.6));
+  vec3 bodyCol=uColor*(.62+.38*scan);
+  vec3 rimCol=uEdge*(1.65+.60*band);
+  vec3 col=mix(bodyCol,rimCol,smoothstep(.18,.84,fres)+band*.26);
+  float alpha=clamp((.42+.58*fres+.16*band)*uOpacity*scan,0.,1.)*softVisibility(.035);
+  if(alpha<=.001) discard;
+  result=vec4(clamp(col,0.,4.5),alpha);
+}`, { ...u, uColor: uniform(new T.Color(color)), uEdge: uniform(new T.Color(edge)), uOpacity: uniform(opacity) },
+  { transparent: true, depthWrite: false, depthTest: false, blending: additive ? T.AdditiveBlending : T.NormalBlending, side: T.FrontSide, forceSinglePass: true });
 }

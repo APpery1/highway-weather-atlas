@@ -289,6 +289,8 @@ uniform vec4 uSunScreen;
 uniform float uTime,uRainLens,uThunder,uSpeedNorm,uOverdrive,uOverdrivePulse,uShelter;
 uniform float uExposure;
 uniform float uOverload,uOverloadExtreme,uOverloadPulse,uOverloadBrake,uOverloadThrust,uOverloadThrustPulse;
+uniform float uBeatPulse,uBeatEnergy,uSyncPulse;
+uniform float uSlingshotPulse;
 float hash(vec2 p){return fract(sin(dot(p,vec2(49.7,87.3)))*21346.1);}
 vec3 slipstream(vec2 radial,float r){
   // Angular bins close at +/- pi. Width in pixels stays legible on narrow screens.
@@ -360,11 +362,27 @@ void main(){
     shafts/=max(1.,shafts.r/.82);
     c+=clamp(shafts,vec3(0.),vec3(.82))*(1.-.84*road)*(1.-guard);
   }
-  if(!hero && r>.27 && (uSpeedNorm>158./220. || heat>.001 || gust>.001)){
+  bool sling=uSlingshotPulse>.001 && uSlingshotPulse<=1.;
+  if(!hero && r>.27 && (uSpeedNorm>158./220. || heat>.001 || gust>.001 || uBeatEnergy>.45 || sling)){
     float rush=max(max(.75*heat,clamp(.46*uOverloadThrust+.48*uOverloadThrustPulse,0.,1.)),smoothstep(158./220.,1.,uSpeedNorm));
+    rush=max(rush,.24*smoothstep(.45,.9,uBeatEnergy)*(.45+.55*uBeatPulse));
+    if(sling) rush=max(rush,.62*uSlingshotPulse);
     float sky=step(.999999,textureLod(tSceneDepth,vUv,0.0).r);
     float visibility=aux.r>.02?.08:mix(1.,.28,aux.b*(1.-sky));
     c+=slipstream(radial,r)*rush*visibility*(.67+.68*uOverdrive);
+  }
+  if(!hero && sling){
+    c+=vec3(.45,1.35,1.55)*uSlingshotPulse*smoothstep(.58,1.,r)*.16;
+  }
+  if(!hero && (uBeatPulse>.001 || uBeatEnergy>.001)){
+    float frameEdge=smoothstep(.68,1.,max(abs(vUv.x*2.-1.),abs(vUv.y*2.-1.)));
+    c+=vec3(.12,.88,.78)*frameEdge*(.055*uBeatPulse+.028*uBeatEnergy)*(1.-.65*uOverload);
+  }
+  if(!hero && uSyncPulse>.001){
+    vec2 lens=radial*uPixel.yx/max(max(uPixel.x,uPixel.y),1e-6);
+    float wave=abs(length(lens)-(.09+.57*(1.-uSyncPulse)));
+    c+=vec3(.14,1.55,1.48)*(.32*exp(-wave*115.)+.07*exp(-wave*30.))*uSyncPulse;
+    c+=vec3(1.45,1.15,.28)*(.32*exp(-(wave+.018)*115.)+.07*exp(-(wave+.018)*30.))*uSyncPulse;
   }
   if(!hero && uOverloadThrustPulse>.001 && heat<.5){
     vec2 lens=radial*uPixel.yx/max(max(uPixel.x,uPixel.y),1e-6);
@@ -560,7 +578,31 @@ export function createPipeline(renderer,u){
     renderer.setRenderTarget(null);
     if(!complete)throw new Error('主 MRT 帧缓冲不完整');
   }
-  return {resize,setQuality,get mrtActive(){return complete;},rt0Type:hdr?'RGBA16F':'RGBA8',
+  async function warmUp(scene,fx,camera){
+    if(typeof renderer.compileAsync!=='function')return;
+    const jobs=[];
+    try{
+      renderer.setRenderTarget(mrt);
+      jobs.push(renderer.compileAsync(scene,camera));
+      renderer.setRenderTarget(hdrStylizedTarget);
+      jobs.push(renderer.compileAsync(fx,camera));
+      // Three.js compile() ignores scene.overrideMaterial; warm shadowMat directly via quad.
+      renderer.setRenderTarget(shadow);
+      quad.material=shadowMat;
+      jobs.push(renderer.compileAsync(screen,nearCam));
+      renderer.setRenderTarget(null);
+      for(const key in materials){
+        quad.material=materials[key];
+        jobs.push(renderer.compileAsync(screen,ortho));
+      }
+    }finally{
+      quad.material=materials.stylize;
+      renderer.setRenderTarget(null);
+    }
+    await Promise.all(jobs);
+    renderer.setRenderTarget(null);
+  }
+  return {resize,setQuality,warmUp,get mrtActive(){return complete;},rt0Type:hdr?'RGBA16F':'RGBA8',
     render(scene,fx,camera,focusPos=zero,forward=ahead,forceShadows=false){
       renderer.info.reset();
       if(u.uShadowStrength.value>.001)renderShadows(scene,focusPos,forward,forceShadows);
