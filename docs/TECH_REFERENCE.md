@@ -8,9 +8,11 @@
 
 | 任务 | 入口与职责 |
 | --- | --- |
-| 主循环与驾驶 | [main.js](../src/main.js) 管理固定步进、相机、车道、避让、超载、计分及结算；[traffic.js](../src/entities/traffic.js) 管理车池和道路占用；[explosion.js](../src/entities/explosion.js) 处理碰撞表现 |
-| 界面与输入 | [index.html](../index.html) 提供页面结构；[hud.js](../src/ui/hud.js) 管理菜单、键帽和输入；[swipeSteer.js](../src/ui/swipeSteer.js) 识别滑动；[keybinds.js](../src/config/keybinds.js) 管理改键。先加载 [界面基础样式](../src/ui/styles.css)，再加载 [安全提示与菜单样式](../src/styles.css) |
-| 天气与声音 | [weather.js](../src/config/weather.js) 插值天气参数；[skyWeather.js](../src/world/skyWeather.js) 生成天空、闪电和降水；[soundEngine.js](../src/audio/soundEngine.js) 合成引擎、环境、反馈音，混合车载音乐 |
+| 主循环与驾驶 | [main.js](../src/main.js) 管理固定步进、相机、拍立得模式、车道、避让、超载、流派调校、计分及结算；[drivingMechanics.js](../src/gameplay/drivingMechanics.js) 管理尾流弹弓、六天气物理与自动气象环游；[roadEvents.js](../src/gameplay/roadEvents.js) 管理外侧养护区、跳台飞跃与特种擦肩；[pelicanExpress.js](../src/gameplay/pelicanExpress.js) 管理鹈鹕急送限时送达；[ghostReplay.js](../src/gameplay/ghostReplay.js) 管理 4Hz 确定性高分影子录制（车流种子 + 气象时间轴 + 轨迹，挑战/急送各留前三）与主动挑战回放；[multiplayerExpress.js](../src/gameplay/multiplayerExpress.js) 管理八人急送大奖赛（2×4 发车格、3-2-1-GO、AI 对手/100ms 远端插值、观战与金额优先排名） |
+| 车辆与路况实体 | [pelicanBike.js](../src/entities/pelicanBike.js) 与 [laosji.js](../src/entities/laosji.js) 构建主角机车、3D 尾焰与自定义尾牌；[traffic.js](../src/entities/traffic.js) 管理车池与特种车；[roadwork.js](../src/entities/roadwork.js)、[checkpointGantry.js](../src/entities/checkpointGantry.js)、[ghostRider.js](../src/entities/ghostRider.js)、[rivalPool.js](../src/entities/rivalPool.js) 分别渲染养护区、急送龙门、单人全息残影与 8 人半透明对手池 + 头顶 ID 铭牌；[explosion.js](../src/entities/explosion.js) 处理碰撞表现 |
+| 多人联机服务 | [p2pSignaling.js](../src/net/p2pSignaling.js) 提供零依赖纯 JS MQTT 3.1.1 over WebSocket + `BroadcastChannel` 双通道临时信令；[p2pRoom.js](../src/net/p2pRoom.js) 实现浏览器原生 WebRTC DataChannel 星型 8 人 P2P（含 Vanilla-ICE 打包与对称 5G 自动云中继兜底）、自动 5 位房间码与 `?p2p=` 邀请链接；[roomClient.js](../src/net/roomClient.js) 与零依赖 [roomServer.mjs](../server/roomServer.mjs)（`npm run server`）提供可选自建 WebSocket 中转服 |
+| 界面与输入 | [index.html](../index.html) 提供页面结构；[hud.js](../src/ui/hud.js) 管理菜单、3 分页游戏指南、工坊分页、拍立得控制栏、键帽与输入；[swipeSteer.js](../src/ui/swipeSteer.js) 识别滑动；[keybinds.js](../src/config/keybinds.js) 管理改键；[badges.js](../src/config/badges.js) 管理 12 项成就与尾牌/尾焰解锁。先加载 [界面基础样式](../src/ui/styles.css)，再加载 [安全提示与菜单样式](../src/styles.css) |
+| 天气与声音 | [weather.js](../src/config/weather.js) 插值天气参数；[skyWeather.js](../src/world/skyWeather.js) 生成天空、闪电和降水；[soundEngine.js](../src/audio/soundEngine.js) 合成引擎、环境、反馈音并混合车载音乐；[beatDetector.js](../src/audio/beatDetector.js) 实时检测低频节拍与副歌能量 |
 | 经典版与容器 | [classic-2d.html](../public/classic-2d.html) 是独立页面，保留原游戏代码。暂停、全屏与跳转适配放在 `<!-- Highway Atlas: standalone pause menu -->` 标记之后。两页通过 [container.js](../src/platform/container.js) 适配 Toy 沉浸模式和安全区 |
 
 ## 模拟、车流与路线
@@ -49,6 +51,7 @@
 3. `stylize` 结合部件 ID 和深度绘制暖暗墨线。湿路 SSR 步进命中后做二分精化，按射线传播距离与 `1 - 湿润度` 控制 5 点纵向采样间距。轮边接触处保持锐利，远处倒影逐渐拉长；雷暴雨水波扰动也随距离增强。
 4. 尾焰、雨雪、光晕等在独立 `fxScene` 中读取场景深度，叠加到单颜色目标，避免污染 RT1。Bloom 提取前过滤 NaN / Inf 并限幅，再逐级降采样和上采样。
 5. `composite` 合成光束、速度线、径向模糊与色散。光束在近处行车道衰减并限幅。ACES 色调映射前乘曝光倍率，最后执行 FXAA。瞳孔亮度在 60 Hz 模拟中跟踪天气和隧道遮蔽，暗适应时间常数 0.75 秒、明适应 0.65 秒。开局、瞬移和即时切天气将曝光复位到 1；暂停重绘不推进适应。
+6. 启动阶段在安全提示解锁前调用 `pipeline.warmUp(scene, fx, camera)`，利用 WebGL2 `compileAsync` 并行预编译主 MRT、FX、阴影与全部后处理着色器，消除首帧开跑卡顿。
 
 ### 画面品质
 
@@ -73,16 +76,17 @@ Windows ANGLE 下，动态分支或循环内对单层渲染目标使用 `texture
 
 ## 存档与同步
 
-- [achievements.js](../src/config/achievements.js)：BEST 是解锁的唯一依据。`update()` 刷新最高分，达标立即触发保存；挑战撞车冻结分数时只调用一次 `finish()`。`mergeRuns()` 先按分数、再按时间降序排列，按局 ID 去重，保留前五。独立版键为 `highway-atlas-challenge-best-v1` 和 `highway-atlas-challenge-runs-v1`。
-- [customization.js](../src/config/customization.js)：`highway-atlas-custom-v1` 保存基础车漆、头盔、套装及修改时间。换绑另存于 `highway-atlas-keybinds-v1`，主键冲突时互换，`Esc` 和数字 `1`–`6` 保留。
-- [toy.js](../src/platform/toy.js)：SDK 可用时使用私有云键 `highway_v1`。写前重读，最高分取大值，前五按局合并，搭配取较新的 `changedAt`。存档格式异常或账号存档槽变化时停止同步；临时失败有限次退避重试。不要用独立版成绩填充 Toy 存档。
+- [achievements.js](../src/config/achievements.js)：BEST 是解锁的唯一依据。`update()` 刷新最高分，达标立即触发保存；挑战撞车冻结分数时只调用一次 `finish()`。`mergeRuns()` 先按分数、再按时间降序排列，按局 ID 去重，保留前三。独立版键为 `highway-atlas-challenge-best-v1` 和 `highway-atlas-challenge-runs-v1`。
+- [customization.js](../src/config/customization.js)：`highway-atlas-custom-v1` 保存基础车漆、头盔、套装及修改时间；`highway-atlas-garage-v3` 独立保存流派调校、3D 尾焰主题与 6 位自定义尾牌。换绑另存于 `highway-atlas-keybinds-v1`，主键冲突时互换，`Esc` 和数字 `1`–`6` 保留。
+- [badges.js](../src/config/badges.js)、[pelicanExpress.js](../src/gameplay/pelicanExpress.js) 与 [ghostReplay.js](../src/gameplay/ghostReplay.js)：分别在 `highway-atlas-badges-v1`、`highway-atlas-express-best-v1`、`highway-atlas-shadow-runs-v2` 中保存 12 项成就、急送最佳成绩与挑战/急送各前三局可挑战影子档案（含车流种子与气象时间轴）；`?debug=1` 下全部只读不落盘。
+- [toy.js](../src/platform/toy.js) 与 [inputSafety.js](../src/platform/inputSafety.js)：SDK 可用时使用私有云键 `highway_v1`。写前重读，最高分取大值，前三按局合并，搭配取较新的 `changedAt`。存档格式异常或账号存档槽变化时停止同步；临时失败有限次退避重试。所有自定义文本输入（定制尾牌、车手代号、联机房间码/地址）均经 `toy.checkInputSafety({ text, scene })` 做 fail-closed 安全检测，且 Toy 环境下车手代号默认锁定为预设安全代号池。不要用独立版成绩填充 Toy 存档。
 
 ## 测试与调试
 
-在项目根目录运行，分别覆盖路线、触控、车流、个人纪录与 Toy 容器：
+在项目根目录运行，分别覆盖 V3 玩法与核心回归测试：
 
 ```sh
-node --test tests/route.test.mjs tests/swipe.test.mjs tests/traffic.test.mjs tests/toy.test.mjs tests/radio.test.mjs
+node --test tests/p2p.test.mjs tests/multiplayer.test.mjs tests/v35.test.mjs tests/express.test.mjs tests/ghost.test.mjs tests/roadEvents.test.mjs tests/traffic.test.mjs tests/mechanics.test.mjs tests/beat.test.mjs tests/route.test.mjs tests/swipe.test.mjs tests/toy.test.mjs tests/radio.test.mjs
 npm run build
 ```
 

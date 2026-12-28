@@ -47,6 +47,14 @@
         <symbol id="bolt-mark" viewBox="0 0 32 60">
           <path d="M19 3 2 35 13 32 6 57 30 23 18 26 30 3Z" fill="var(--yellow)" stroke="var(--ink)" stroke-width="2.8" stroke-linejoin="round"/>
         </symbol>
+        <symbol id="express-mark" viewBox="0 0 32 32">
+          <g stroke="var(--ink)" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
+            <path d="M12 3h8M16 3v4" fill="none"/>
+            <circle cx="16" cy="18" r="11" fill="var(--yellow)"/>
+            <path d="M16 11v7l5 3" fill="none"/>
+            <path d="M4 13l4-3M24 10l4 3" fill="none"/>
+          </g>
+        </symbol>
         <symbol id="tape" viewBox="0 0 90 28">
           <path d="M2 1H88L86 6 89 11 87 15 89 20 83 27H1L4 21 1 16 4 11 1 7Z" fill="#fff0c4" stroke="#a28352"/>
           <path d="M83 27 80 19 89 20Z" fill="#e4ca90" stroke="#a28352"/>
@@ -77,6 +85,7 @@
     </dialog>
     <canvas id="observatory" aria-label="四车道高架巡航"></canvas>
     <div id="impactFlash" aria-hidden="true"></div>
+    <div id="shutterFlash" aria-hidden="true"></div>
     <div class="race-alerts">
       <div id="overloadBanner" hidden>
         <svg class="fire-crown" viewBox="0 0 240 52" preserveAspectRatio="none" aria-hidden="true">
@@ -90,8 +99,16 @@
         <div class="burn-fuse"><i id="overloadFuse"></i></div>
         <div id="overloadBonus" class="star" hidden><svg aria-hidden="true"><use href="#burst"/></svg><span>SCORE <b>×2</b></span></div>
       </div>
+      <div id="multiCountdown" class="multi-countdown" hidden>3</div>
       <div id="eventBar" role="status" hidden></div>
       <div id="rewardToast" role="status" hidden>成就达成 · 劳斯鸡<br><small>涂装工坊已解锁街头套装</small></div>
+      <div id="beatAlerts" class="beat-alerts" hidden>
+        <span id="syncBadge" hidden>SYNC!</span>
+        <span id="chorusBadge" hidden>♪ 音浪巡航</span>
+        <span id="windBadge" hidden></span>
+        <span id="thunderBadge" hidden>⚡ 雷霆充能</span>
+        <span id="roadworkBadge" hidden></span>
+      </div>
     </div>
 
     <section id="startScreen" hidden inert aria-labelledby="gameTitle">
@@ -133,7 +150,14 @@
               挑战模式<small>挑战自己 · 撞车结算</small>
               <svg aria-hidden="true"><use href="#bolt-mark"/></svg>
             </button>
+            <button type="button" data-mode="express" aria-pressed="false">
+              <svg aria-hidden="true"><use href="#express-mark"/></svg>
+              鹈鹕急送<small>限时送达 · 气象连环</small>
+            </button>
           </div>
+          <button type="button" id="openTitleMulti" class="title-multi-btn" aria-haspopup="dialog" aria-controls="multiModal">
+            🏁 八人急送大奖赛 <small>2×4 同台发车 · 联机 / 离线满员</small>
+          </button>
           <div class="title-links">
             <button type="button" id="openGuide" aria-haspopup="dialog" aria-controls="guideModal">
               <svg viewBox="0 0 28 24" aria-hidden="true"><path d="M14 6Q9 2 2 3V19Q9 18 14 22 19 18 26 19V3Q19 2 14 6V22M6 8 10 9M6 12 10 13M18 9 22 8M18 13 22 12"/></svg>
@@ -179,7 +203,32 @@
           <span>SCORE <b id="score">0</b></span>
           <span class="record">BEST <b id="bestScore">0</b></span>
         </div>
+        <div id="expressHud" class="express-hud" hidden>
+          <div class="express-top">
+            <b id="expressTime">45.0s</b>
+            <span id="expressIntegrity">餐箱 100%</span>
+          </div>
+          <div class="express-route">
+            <span id="expressOrder">滚烫生煎包</span>
+            <b id="expressGate">1.60 KM</b>
+          </div>
+          <div class="express-foot">
+            <span id="expressStats">0单 · ¥0</span>
+          </div>
+        </div>
+        <div id="ghostDelta" class="ghost-delta" hidden>影战 · 领先 +0m</div>
         <div class="od-meter"><span id="odHint">OD</span><b id="overdrive">×0/13 · 220</b></div>
+        <div id="draftMeter" class="draft-meter" hidden>
+          <span id="draftLabel">尾流吸风</span>
+          <div class="draft-track"><i id="draftFill"></i></div>
+        </div>
+      </div>
+      <div id="multiBoard" class="multi-board" hidden aria-label="八人急送实时金钱排行">
+        <div class="multi-board-head">
+          <span>🏁 实时排名</span>
+          <b id="multiAliveTag">8/8 存活</b>
+        </div>
+        <ol id="multiLiveList"></ol>
       </div>
     </header>
 
@@ -209,44 +258,52 @@
       </button>
     </nav>
 
-    <aside id="weatherBoard" class="weather-board" aria-label="天气与画面控制">
+    <aside id="weatherBoard" class="weather-board collapsed" aria-label="天气与画面控制">
       <svg class="board-tape" aria-hidden="true"><use href="#tape"/></svg>
       <svg class="drips" aria-hidden="true"><use href="#drip"/></svg>
       <div class="board-title">
-        <span>气象台</span>
+        <button id="weatherToggle" type="button" class="weather-toggle" aria-expanded="false" aria-controls="weatherBoardBody" title="展开或收起气象台">
+          <i id="weatherToggleDot" class="m-dot" aria-hidden="true"></i>
+          <span id="weatherToggleLabel">晴天</span>
+          <em class="weather-chevron" aria-hidden="true">▾</em>
+        </button>
+        <span class="board-title-mobile">气象台</span>
         <b id="weatherIndex">04 / 06</b>
         <button id="menu" type="button" aria-haspopup="dialog" aria-controls="pauseModal" title="暂停菜单 [Esc]"><i class="pause-icon" aria-hidden="true"></i>菜单</button>
         <button id="drawerClose" type="button" class="drawer-close" aria-label="收起气象抽屉">×</button>
       </div>
-      <div id="presets" class="presets" role="group" aria-label="天气预设"></div>
-      <div class="weather-readout"><span id="weatherDetail"></span><b id="progressValue"></b></div>
-      <div class="track"><i id="progress"></i></div>
-      <div class="tools">
-        <button id="view" type="button" data-title="切换机位">视角 <kbd data-keys="camera"></kbd></button>
-        <button id="bolt" type="button" data-title="触发闪电">闪电 <kbd data-keys="lightning"></kbd></button>
-        <button id="fullscreen" type="button" data-title="切换全屏" aria-pressed="false">全屏 <kbd data-keys="fullscreen"></kbd></button>
-      </div>
-      <div class="tools audio-tools">
-        <button id="mute" type="button" data-title="开关音效" aria-pressed="true">音效 <kbd data-keys="mute"></kbd></button>
-        <button id="radio" type="button" data-title="开关 FM 97.4 车载音乐" aria-pressed="false">电台 <kbd data-keys="radio"></kbd></button>
-      </div>
-      <div id="radioMiniBar" role="group" aria-label="FM 97.4 迷你播放器">
-        <div class="radio-mini-readout">
-          <b id="radioMiniTitle">国际歌 - 唐朝 [侵删，仅供欣赏]</b>
-          <span class="radio-spectrum" data-spectrum="6" aria-hidden="true"></span>
+      <div id="weatherBoardBody" class="board-body">
+        <p id="weatherLockBanner" class="weather-lock-banner" hidden>🔒 挑战/急送 · 自动气象（不可手切）</p>
+        <div id="presets" class="presets" role="group" aria-label="天气预设"></div>
+        <div class="weather-readout"><span id="weatherDetail"></span><b id="progressValue"></b></div>
+        <div class="track"><i id="progress"></i></div>
+        <div class="tools">
+          <button id="view" type="button" data-title="切换机位">视角 <kbd data-keys="camera"></kbd></button>
+          <button id="bolt" type="button" data-title="触发闪电">闪电 <kbd data-keys="lightning"></kbd></button>
+          <button id="fullscreen" type="button" data-title="切换全屏" aria-pressed="false">全屏 <kbd data-keys="fullscreen"></kbd></button>
         </div>
-        <div class="radio-mini-controls">
-          <button type="button" data-radio-control="prev" aria-label="上一首">⏮</button>
-          <button type="button" data-radio-control="play" aria-label="播放">▶</button>
-          <button type="button" data-radio-control="next" aria-label="下一首">⏭</button>
-          <button id="openRadioPlaylist" type="button" aria-haspopup="dialog" aria-controls="radioModal">歌单/导入</button>
+        <div class="tools audio-tools">
+          <button id="mute" type="button" data-title="开关音效" aria-pressed="true">音效 <kbd data-keys="mute"></kbd></button>
+          <button id="radio" type="button" data-title="开关 FM 97.4 车载音乐" aria-pressed="false">电台 <kbd data-keys="radio"></kbd></button>
         </div>
-      </div>
-      <div class="tools run-tools">
-        <button id="mode" type="button" data-title="切换驾驶模式" aria-label="挑战模式" aria-pressed="false">
-          <span>休闲</span><span>挑战</span><kbd data-keys="mode"></kbd>
-        </button>
-        <button id="restart" type="button" data-title="重新出发">重开 <kbd data-keys="restart"></kbd></button>
+        <div id="radioMiniBar" role="group" aria-label="FM 97.4 迷你播放器">
+          <div class="radio-mini-readout">
+            <b id="radioMiniTitle">国际歌 - 唐朝 [侵删，仅供欣赏]</b>
+            <span class="radio-spectrum" data-spectrum="6" aria-hidden="true"></span>
+          </div>
+          <div class="radio-mini-controls">
+            <button type="button" data-radio-control="prev" aria-label="上一首">⏮</button>
+            <button type="button" data-radio-control="play" aria-label="播放">▶</button>
+            <button type="button" data-radio-control="next" aria-label="下一首">⏭</button>
+            <button id="openRadioPlaylist" type="button" aria-haspopup="dialog" aria-controls="radioModal">歌单/导入</button>
+          </div>
+        </div>
+        <div class="tools run-tools">
+          <button id="mode" type="button" data-title="切换驾驶模式" aria-label="驾驶模式" aria-pressed="false" data-active-mode="casual">
+            <span>休闲</span><span>挑战</span><span>急送</span><kbd data-keys="mode"></kbd>
+          </button>
+          <button id="restart" type="button" data-title="重新出发">重开 <kbd data-keys="restart"></kbd></button>
+        </div>
       </div>
     </aside>
 
@@ -284,11 +341,19 @@
 
     <dialog id="runsModal" class="atlas-panel" aria-labelledby="runsTitle">
       <div class="atlas-heading">
-        <div><small>PERSONAL BEST / 05</small><h2 id="runsTitle">个人高分</h2></div>
+        <div><small>PERSONAL BEST / TOP 03</small><h2 id="runsTitle">个人高分 · 影子挑战</h2></div>
         <button type="button" id="closeRuns" class="atlas-resume" autofocus>返回 <kbd>ESC</kbd></button>
       </div>
-      <p class="runs-caption">挑战模式 · 只记录自己得分最高的 5 局</p>
+      <p class="runs-caption">挑战与急送各保留前 3 局高分，选定即可在同车流、同气象下发起影子挑战</p>
+      <div id="shadowChallengeBar" class="shadow-challenge-bar">
+        <button type="button" id="challengeTopGhost" class="shadow-top-btn" disabled>⚡ 挑战当前最高分影子</button>
+        <small id="shadowChallengeHint">完成一局挑战或急送即可生成可挑战影子（同车流 · 同气象）</small>
+      </div>
       <ol id="runList" aria-label="个人挑战成绩"></ol>
+      <div id="shadowExtraWrap" class="shadow-extra-wrap" hidden>
+        <h3 class="shadow-extra-title">急送 / 可挑战影子档案</h3>
+        <ol id="shadowExtraList" aria-label="其他可挑战影子"></ol>
+      </div>
       <p id="runsEmpty">还没有成绩，完成一局挑战试试吧！</p>
       <p id="saveStatus" role="status">保存在此浏览器</p>
     </dialog>
@@ -296,40 +361,95 @@
     <dialog id="guideModal" class="atlas-panel" aria-labelledby="guideTitle">
       <svg class="splash" aria-hidden="true"><use href="#spray"/></svg>
       <div class="atlas-heading">
-        <div><small>HIGHWAY ATLAS</small><h2 id="guideTitle">游戏指南</h2></div>
+        <div><small>HIGHWAY ATLAS // V3 GUIDE</small><h2 id="guideTitle">游戏指南</h2></div>
         <button type="button" id="closeGuide" class="atlas-resume" autofocus>明白！返回 <kbd>ESC</kbd></button>
       </div>
-      <div class="guide-grid">
-        <section>
-          <h3><i>01</i>键鼠与触控</h3>
-          <p><b data-keys="left right" data-alts></b> 切道，<b data-keys="throttle brake" data-alts></b> 调速。<b data-keys="camera"></b> 切换 4 种视角，拖动画面微调。<b>1–6</b> 天气，<b data-keys="fullscreen"></b> 全屏，<b data-keys="pause"></b> 暂停，<b>ESC</b> 菜单。</p>
-          <p><b>按住切道键可丝滑连续变道</b>。手机左拇指在左侧左右滑动变道，滑动后按住可连续变道。右拇指操作右下角的油门、油门左侧的刹车和上方的超载。</p>
-        </section>
-        <section>
-          <h3><i>02</i>满速【极限避让】积攒过载</h3>
-          <p>顶满当前极速，贴近前车时切道闪避，触发<b>【极限避让】</b>！每层加速度 <b>+5%</b>，极速上限 <b>+10 KM/H</b>。</p>
-          <p>最多叠 13 层，冲到 <b>350 KM/H</b>。撞车清零，上限回落到 220 KM/H。</p>
-        </section>
-        <section>
-          <h3><i>03</i>点火 · 超载与急刹</h3>
-          <p>按 <kbd data-keys="overload"></kbd> 或点「超载」消耗 <b>1 层过载</b>，解除限速 <b>2 秒</b>。油门加速、刹车减速都提升 <b>40%</b>。400 KM/H 前触发气流推进加速，按住 <b data-keys="brake" data-alts></b> 可超载急刹。</p>
-          <p>超载中再次点火，倒计时重回 2 秒。结束后若超过当前上限，车速会平滑回落。</p>
-        </section>
-        <section>
-          <h3><i>04</i>极限超载 · 400+ 火红翻倍</h3>
-          <p>超载期间冲破 <b>400 KM/H</b>，即刻燃起完全燃烧火红特效并进入<b>极限超载</b>，挑战模式下巡航、避让、擦肩得分全部翻倍！</p>
-          <p>超速时仍可用满速极限避让补充过载层数，连续续杯挑战无上限极速。</p>
-        </section>
-        <section>
-          <h3><i>05</i>车流读招预警</h3>
-          <p>前车随时可能变道，转向灯会提前 <b>1.75–2.85 秒</b> 高亮闪烁。留意车灯，提前选好空车道。</p>
-          <p>高位刹车红灯抢先亮起，意味着前车即将急刹！</p>
-        </section>
-        <section>
-          <h3><i>06</i>双模式规则</h3>
-          <p><b>休闲模式</b>　自由过载，不计分。撞车 1.9 秒后自动恢复，享有 2.5 秒无敌保护。</p>
-          <p><b>挑战模式</b>　高密度快慢车阵，时速越高，得分增长越快。<b>一命不可复活，撞车即结算</b>，按 <kbd data-keys="restart"></kbd> 立即重开。</p>
-        </section>
+      <div class="guide-tabs" role="tablist" aria-label="游戏指南分页">
+        <button type="button" role="tab" data-guide-tab="core" aria-selected="true">核心驾驶与技巧</button>
+        <button type="button" role="tab" data-guide-tab="modes" aria-selected="false">模式与八人急送</button>
+        <button type="button" role="tab" data-guide-tab="world" aria-selected="false">气象、工坊与拍照</button>
+      </div>
+      <div id="guideTabCore" class="guide-tab-panel">
+        <div class="guide-grid">
+          <section>
+            <h3><i>01</i>键鼠与触控</h3>
+            <p><b data-keys="left right" data-alts></b> 切道，<b data-keys="throttle brake" data-alts></b> 调速，<b data-keys="mode"></b> 切模式，<b data-keys="radio"></b> 播音乐，<b data-keys="camera"></b> 切 4 种视角，<b>1–6</b> 切天气（仅休闲），<b data-keys="pause"></b> 暂停，<b>ESC</b> 菜单。右上角气象台可一键收起/展开。</p>
+            <p><b>按住切道键可丝滑连续变道</b>。手机左手轻扫变道、滑后按住连续跨道；右手操作油门、刹车与超载。</p>
+          </section>
+          <section>
+            <h3><i>02</i>满速【极限避让】叠过载</h3>
+            <p>顶满当前极速，贴近前车切道闪避触发<b>【极限避让】</b>！每层加速度 <b>+5%</b>、极速上限 <b>+10 KM/H</b>。</p>
+            <p>最多叠 13 层冲到 <b>350 KM/H</b>。撞车清空层数，上限回落至基础极速。</p>
+          </section>
+          <section>
+            <h3><i>03</i>点火超载与 400+ 火红翻倍</h3>
+            <p>按 <kbd data-keys="overload"></kbd> 或点「超载」消耗 <b>1 层过载</b> 解除限速 <b>2 秒</b>，油门与急刹同时增强 <b>40%</b>，续点可重置计时。</p>
+            <p>超载破 <b>400 KM/H</b> 触发火红<b>极限超载</b>，挑战巡航/避让/擦肩得分全部 <b>×2</b>！</p>
+          </section>
+          <section>
+            <h3><i>04</i>尾流吸风与弹弓超车</h3>
+            <p>紧跟前车同道行驶约 <b>0.65 秒</b> 蓄满尾流吸风条，顺势拉出变道即可爆发 <b>SLINGSHOT 弹弓冲刺</b>！</p>
+            <p>弹弓加速瞬间突破限速，满蓄或隔次额外奖励 <b>+1 层过载</b> 或急送小费。</p>
+          </section>
+          <section>
+            <h3><i>05</i>音浪踩拍 SYNC 与副歌巡航</h3>
+            <p>按 <kbd data-keys="radio"></kbd> 开启 FM 97.4 车载音乐（内置《国际歌》且支持导入本地 MP3），实时追踪音乐重拍。</p>
+            <p>踩拍窗口内触发擦肩、避让或点火可获 <b>SYNC!</b> 加分与延时；高能副歌触发<b>音浪巡航</b>，放缓超载消耗。</p>
+          </section>
+          <section>
+            <h3><i>06</i>车流预警与特种道路事件</h3>
+            <p>转向灯提前 <b>1.75–2.85 秒</b> 闪烁，高位刹车灯预警急刹；循环外侧刷出提前 180m 警示的<b>施工养护区</b>。</p>
+            <p>掠过<b>警车</b>触发高速抓拍，贴近<b>双层巴士</b>获巨兽尾流，冲上<b>拖板跳台车</b>可凌空越阵并空中微调落地！</p>
+          </section>
+        </div>
+      </div>
+      <div id="guideTabModes" class="guide-tab-panel" hidden>
+        <div class="guide-grid">
+          <section>
+            <h3><i>01</i>休闲模式 &amp; 挑战模式</h3>
+            <p><b>休闲模式</b>　自由巡航与过载、不计分，撞车 1.9 秒后自动恢复并享 2.5 秒无敌保护。</p>
+            <p><b>挑战模式</b>　高密度车阵、极速越高得分越快。<b>一命制不可复活，撞车即结算</b>，按 <kbd data-keys="restart"></kbd> 立即重开。</p>
+          </section>
+          <section>
+            <h3><i>02</i>鹈鹕急送（限时送达）</h3>
+            <p>开局 <b>45 秒</b>、餐箱完好度 <b>100%</b>。每 <b>1.6 KM</b> 穿过开放视野发光龙门结单，按餐箱完好度评定 <b>3–5 星小费</b>、加时并自动轮换天气。</p>
+            <p>每次撞车损毁 <b>25%</b> 餐箱；时间耗尽或餐箱归零即结束结算。</p>
+          </section>
+          <section>
+            <h3><i>03</i>确定性高分影子挑战</h3>
+            <p>挑战与急送在本机各保留 <b>前 3 局高分档案</b>，完整记录车流随机种子、气象时间轴与行驶轨迹。</p>
+            <p>在「个人高分 · 影子挑战」选定任意历史高分，即可在<b>完全相同的车流与天气</b>下与全息残影同屏竞速！</p>
+          </section>
+          <section>
+            <h3><i>04</i>八人急送大奖赛（离线 / 联机）</h3>
+            <p>最多 <b>8 人</b>在<b>两行四车道</b>同步 <b>3-2-1-GO</b> 发车，对手半透明零碰撞并头顶实时 ID 与小费；先完赛自动进入观战，最终按<b>赚取金额 → 完成单数 → 里程</b>排名。</p>
+            <p>支持离线 1+7 AI 秒开；也支持<b>零服务器 P2P 房间码/邀请链接</b>（手机 5G 对称 NAT 5 秒内自动切云中继直通）或自建 WebSocket 服。</p>
+          </section>
+        </div>
+      </div>
+      <div id="guideTabWorld" class="guide-tab-panel" hidden>
+        <div class="guide-grid">
+          <section>
+            <h3><i>01</i>六天气差异物理与自动环游</h3>
+            <p><b>雷暴雨</b> 积水减速、强横风预警与闪电充能；<b>暴雪</b> 车辙抓地、雪脊偏滑；<b>晨雾</b> 盲区高分加成；<b>晴天 / 黄昏 / 雨夜</b> 各具光影与节奏。</p>
+            <p><b>挑战与急送模式禁止手动切天气</b>，统一随 1.6 KM 节点或自动气象环游轮换；休闲模式与拍立得可随时自由切换。</p>
+          </section>
+          <section>
+            <h3><i>02</i>车库三大流派调校</h3>
+            <p>在「涂装工坊 → 流派与尾焰」可随时切换三种驾驶流派：</p>
+            <p><b>翡翠原厂</b> 均衡全能；<b>猎隼街车</b> 变道更快、擦肩宽容更高；<b>赤兔重机</b> 强力尾流弹弓与更长超载续航。</p>
+          </section>
+          <section>
+            <h3><i>03</i>12 项成就、尾牌与 3D 尾焰</h3>
+            <p>完成 12 项高架成就累计解锁 <b>2 枚</b>开启 <b>6 位 3D 定制尾牌</b>，累计 <b>3 / 6 / 9 / 12 枚</b>依次解锁苍蓝电弧、紫电极光、樱粉焰舞、熔金烈日尾焰。</p>
+            <p>单局挑战突破 <b>100,000 分</b> 还将永久解锁街头涂装「劳斯鸡」套装！</p>
+          </section>
+          <section>
+            <h3><i>04</i>车载歌单与高光拍立得</h3>
+            <p>从气象台或系统设置打开<b>车载播放器</b>，可批量导入本地 MP3/WAV/FLAC 并本机持久化保存，配合音浪踩拍一起飙车。</p>
+            <p>驾驶中暂停点<b>「高光拍照」</b>可自由环绕机车、切换 6 种天气滤镜与漫画画框，一键导出 PNG 海报。</p>
+          </section>
+        </div>
       </div>
     </dialog>
 
@@ -365,8 +485,18 @@
           <svg aria-hidden="true"><use href="#paint-can"/></svg>
           <span>涂装工坊<small id="garageSummary">翡翠鬼火 · 翡翠护镜</small></span>
         </button>
+        <button id="openPauseMulti" class="book-entry" type="button" aria-haspopup="dialog" aria-controls="multiModal">
+          <svg viewBox="0 0 36 36" aria-hidden="true">
+            <rect x="4" y="6" width="12" height="10" rx="2" fill="var(--yellow)"/>
+            <rect x="20" y="6" width="12" height="10" rx="2" fill="var(--jade)"/>
+            <rect x="4" y="20" width="12" height="10" rx="2" fill="var(--paper)"/>
+            <rect x="20" y="20" width="12" height="10" rx="2" fill="var(--orange)"/>
+          </svg>
+          <span>八人急送赛<small>2×4 同台发车 · 联机 / 离线</small></span>
+        </button>
         <div class="book-links">
           <button id="openRuns" type="button" aria-haspopup="dialog" aria-controls="runsModal">个人高分</button>
+          <button id="openPhotoMode" type="button" hidden disabled>高光拍照</button>
           <button id="pauseRestart" type="button" hidden disabled>重新出发</button>
           <a href="./classic-2d.html">切换到 2D</a>
         </div>
@@ -377,6 +507,7 @@
           <div class="drive-choices mode-choices">
             <button type="button" data-mode="casual">休闲<small>自由过载 · 不计分</small></button>
             <button type="button" data-mode="challenge">挑战<small>挑战自己 · 撞车即结算</small></button>
+            <button type="button" data-mode="express">鹈鹕急送<small>限时送达 · 气象连环</small></button>
           </div>
         </div>
         <div class="drive-line" role="group" aria-labelledby="cameraHeading">
@@ -389,8 +520,15 @@
           </div>
         </div>
         <div class="drive-line" role="group" aria-labelledby="weatherHeading">
-          <h3 id="weatherHeading">实时天气</h3>
+          <div class="drive-weather-head">
+            <h3 id="weatherHeading">实时天气</h3>
+            <small id="pauseWeatherLock" class="pause-weather-lock" hidden>🔒 挑战 / 急送模式不可手切</small>
+          </div>
           <div class="drive-choices" id="pauseWeather"></div>
+          <div class="drive-choices drive-toggles">
+            <button id="pauseAutoWeather" type="button" aria-pressed="false">自动气象环游<small>每 1.6 KM 轮换</small></button>
+            <button id="pauseWeatherPhysics" type="button" aria-pressed="false">天气物理手感<small id="weatherPhysicsLabel">随模式</small></button>
+          </div>
         </div>
       </div>
       <div id="systemSettings" class="book-page" hidden>
@@ -406,6 +544,7 @@
           按键设置 <small>换绑键位</small>
         </button>
         <button id="openRadioPlayer" type="button" aria-haspopup="dialog" aria-controls="radioModal">车载播放器</button>
+        <button id="openPauseGuide" type="button" aria-haspopup="dialog" aria-controls="guideModal">游戏指南 <small>玩法与技巧</small></button>
       </div>
     </dialog>
 
@@ -490,34 +629,67 @@
         <div><small>HIGHWAY ATLAS</small><h2 id="garageTitle">涂装工坊</h2></div>
         <button type="button" id="closeGarage" class="atlas-resume" autofocus><span>返回设置</span> <kbd>ESC</kbd></button>
       </div>
-      <section class="reward-card" aria-labelledby="rewardName">
-        <svg viewBox="0 0 94 80" aria-hidden="true" fill="#fff6cd" stroke="#231534" stroke-linejoin="round" stroke-width="3">
-          <path fill="#ffda13" d="M3 12 34 27 28 3 56 22 89 7 76 33 93 60 63 56 74 78 17 65 24 53 0 57 14 35Z"/>
-          <path fill="#ff315b" d="M34 27C10 8 39 1 41 15 40-5 61-2 53 16 70-2 83 16 60 28L45 65Q40 85 30 71L32 50Z"/>
-          <path d="M24 43C22 13 70 10 70 43L84 37 73 52 81 55 61 59 70 68 44 64Z"/>
-          <path fill="#ff9c14" d="M38 39Q18 37 9 52L34 50 22 55 37 58 44 49Z"/>
-          <path fill="white" d="M30 32 55 34Q53 57 36 44Z"/>
-          <path d="M27 28 36 36 60 26 49 36 33 38Z" fill="#231534"/>
-          <circle cx="41" cy="40" r="4" fill="#231534"/><circle cx="40" cy="39" r="1.8" stroke="none"/>
-          <path stroke="#fb2d78" stroke-width="4" d="M50 49 46 56M57 47 52 55"/>
-          <path fill="#00efe6" d="M57 67 80 61 55 78 58 72 39 66Z"/>
-        </svg>
-        <div>
-          <h3 id="rewardName">劳斯鸡 <small id="rewardState"></small></h3>
-          <p>挑战单局最高分 <span id="rewardScore"></span></p>
-          <div class="reward-track"><i id="rewardFill"></i></div>
+      <div class="garage-tabs" role="tablist" aria-label="工坊分页">
+        <button type="button" role="tab" data-garage-tab="look" aria-selected="true" aria-controls="garageTabLook">涂装外观</button>
+        <button type="button" role="tab" data-garage-tab="tuning" aria-selected="false" aria-controls="garageTabTuning">流派与尾焰</button>
+        <button type="button" role="tab" data-garage-tab="badges" aria-selected="false" aria-controls="garageTabBadges">成就图鉴 <b id="badgeCountTag">0/12</b></button>
+      </div>
+      <div id="garageTabLook" class="garage-tab-panel" role="tabpanel">
+        <section class="reward-card" aria-labelledby="rewardName">
+          <svg viewBox="0 0 94 80" aria-hidden="true" fill="#fff6cd" stroke="#231534" stroke-linejoin="round" stroke-width="3">
+            <path fill="#ffda13" d="M3 12 34 27 28 3 56 22 89 7 76 33 93 60 63 56 74 78 17 65 24 53 0 57 14 35Z"/>
+            <path fill="#ff315b" d="M34 27C10 8 39 1 41 15 40-5 61-2 53 16 70-2 83 16 60 28L45 65Q40 85 30 71L32 50Z"/>
+            <path d="M24 43C22 13 70 10 70 43L84 37 73 52 81 55 61 59 70 68 44 64Z"/>
+            <path fill="#ff9c14" d="M38 39Q18 37 9 52L34 50 22 55 37 58 44 49Z"/>
+            <path fill="white" d="M30 32 55 34Q53 57 36 44Z"/>
+            <path d="M27 28 36 36 60 26 49 36 33 38Z" fill="#231534"/>
+            <circle cx="41" cy="40" r="4" fill="#231534"/><circle cx="40" cy="39" r="1.8" stroke="none"/>
+            <path stroke="#fb2d78" stroke-width="4" d="M50 49 46 56M57 47 52 55"/>
+            <path fill="#00efe6" d="M57 67 80 61 55 78 58 72 39 66Z"/>
+          </svg>
+          <div>
+            <h3 id="rewardName">劳斯鸡 <small id="rewardState"></small></h3>
+            <p>挑战单局最高分 <span id="rewardScore"></span></p>
+            <div class="reward-track"><i id="rewardFill"></i></div>
+          </div>
+          <button type="button" id="toggleOutfit" aria-describedby="rewardName" disabled>未解锁</button>
+        </section>
+        <div class="garage-grid">
+          <section aria-labelledby="liveryTitle">
+            <h3 id="liveryTitle">鬼火机车涂装</h3>
+            <div id="liveryList" class="paint-list"></div>
+          </section>
+          <section aria-labelledby="helmetTitle">
+            <h3 id="helmetTitle">骑手头盔皮肤</h3>
+            <div id="helmetList" class="paint-list"></div>
+          </section>
         </div>
-        <button type="button" id="toggleOutfit" aria-describedby="rewardName" disabled>未解锁</button>
-      </section>
-      <div class="garage-grid">
-        <section aria-labelledby="liveryTitle">
-          <h3 id="liveryTitle">鬼火机车涂装</h3>
-          <div id="liveryList" class="paint-list"></div>
-        </section>
-        <section aria-labelledby="helmetTitle">
-          <h3 id="helmetTitle">骑手头盔皮肤</h3>
-          <div id="helmetList" class="paint-list"></div>
-        </section>
+      </div>
+      <div id="garageTabTuning" class="garage-tab-panel" role="tabpanel" hidden>
+        <div class="garage-grid garage-tuning-grid">
+          <section aria-labelledby="tuningTitle">
+            <h3 id="tuningTitle">机车流派调校</h3>
+            <div id="tuningList" class="tuning-list"></div>
+          </section>
+          <section aria-labelledby="flameTitle">
+            <h3 id="flameTitle">专属 3D 尾焰</h3>
+            <div id="flameList" class="flame-list"></div>
+          </section>
+          <section class="plate-section" aria-labelledby="plateTitle">
+            <div class="plate-head">
+              <h3 id="plateTitle">定制尾牌</h3>
+              <small id="plateLockHint">解锁 2 枚成就开启</small>
+            </div>
+            <form id="plateForm" class="plate-form">
+              <input id="plateInput" type="text" maxlength="6" autocomplete="off" spellcheck="false" value="GHOST1" aria-label="6 位定制尾牌字符" placeholder="GHOST1">
+              <button id="savePlate" type="submit">保存尾牌</button>
+            </form>
+          </section>
+        </div>
+      </div>
+      <div id="garageTabBadges" class="garage-tab-panel" role="tabpanel" hidden>
+        <p id="badgeSummaryLine" class="badge-summary-line">成就解锁进度：0 / 12 · 2 枚解锁尾牌 · 3/6/9/12 枚解锁专属尾焰</p>
+        <div id="badgeGrid" class="badge-grid"></div>
       </div>
       <div class="atlas-actions">
         <button id="resetGarage" type="button">恢复默认涂装</button>
@@ -551,7 +723,7 @@
       <div class="settlement-card">
         <div class="settle-head">
           <div class="settle-title-group">
-            <small class="settle-eyebrow">CHALLENGE SETTLEMENT</small>
+            <small id="settleEyebrow" class="settle-eyebrow">CHALLENGE SETTLEMENT</small>
             <h2 id="settleTitle">挑战结算</h2>
           </div>
           <span id="settleNewBest" class="settle-badge star" hidden>
@@ -561,29 +733,31 @@
           </span>
         </div>
 
+        <div id="settleShadowVerdict" class="settle-shadow-verdict" hidden></div>
+
         <div class="settle-main">
           <div class="settle-hero">
             <div class="settle-total">
-              <span>本局得分</span>
+              <span id="settleTotalLabel">本局得分</span>
               <output id="settleScore">0</output>
             </div>
             <div class="settle-best">
-              <span>历史最高</span>
+              <span id="settleBestLabel">历史最高</span>
               <b id="settleBest">0</b>
             </div>
           </div>
 
           <div class="settle-breakdown" aria-label="得分构成">
             <div class="settle-bar-row">
-              <div class="settle-bar-meta"><span>高速巡航</span><b id="settleCruise">0</b></div>
+              <div class="settle-bar-meta"><span id="settleBar1Label">高速巡航</span><b id="settleCruise">0</b></div>
               <div class="settle-track"><i id="settleCruiseBar"></i></div>
             </div>
             <div class="settle-bar-row">
-              <div class="settle-bar-meta"><span>极限避让</span><b id="settleDodge">0</b></div>
+              <div class="settle-bar-meta"><span id="settleBar2Label">极限避让</span><b id="settleDodge">0</b></div>
               <div class="settle-track"><i id="settleDodgeBar"></i></div>
             </div>
             <div class="settle-bar-row">
-              <div class="settle-bar-meta"><span>擦肩超车</span><b id="settleNearMiss">0</b></div>
+              <div class="settle-bar-meta"><span id="settleBar3Label">擦肩超车</span><b id="settleNearMiss">0</b></div>
               <div class="settle-track"><i id="settleNearMissBar"></i></div>
             </div>
           </div>
@@ -591,32 +765,168 @@
 
         <div class="settle-stats" aria-label="本局战绩">
           <div class="settle-stat">
-            <span>里程</span>
-            <div><b id="settleDistance">0.00</b><small>KM</small></div>
+            <span id="settleStat1Label">里程</span>
+            <div><b id="settleDistance">0.00</b><small id="settleStat1Unit">KM</small></div>
           </div>
           <div class="settle-stat">
-            <span>最高时速</span>
-            <div><b id="settlePeakSpeed">0</b><small>KM/H</small></div>
+            <span id="settleStat2Label">最高时速</span>
+            <div><b id="settlePeakSpeed">0</b><small id="settleStat2Unit">KM/H</small></div>
           </div>
           <div class="settle-stat">
-            <span>极限避让</span>
-            <div><b id="settleExtreme">0</b><small>次</small></div>
+            <span id="settleStat3Label">极限避让</span>
+            <div><b id="settleExtreme">0</b><small id="settleStat3Unit">次</small></div>
           </div>
           <div class="settle-stat">
-            <span>最高连击</span>
-            <div><b id="settleBestCombo">×0</b></div>
+            <span id="settleStat4Label">最高连击</span>
+            <div><b id="settleBestCombo">×0</b><small id="settleStat4Unit"></small></div>
           </div>
         </div>
 
-        <div class="settle-actions">
+        <div id="settleActions" class="settle-actions">
           <button id="settleRestart" class="settle-primary" type="button">重新开始 <kbd data-keys="restart"></kbd></button>
+          <button id="settleRetryShadow" class="settle-shadow-btn" type="button" hidden>⚡ 再战此影</button>
           <button id="settleRuns" class="settle-secondary" type="button" aria-haspopup="dialog" aria-controls="runsModal">个人高分</button>
           <button id="settleCasual" class="settle-secondary" type="button">切换休闲</button>
         </div>
         <p class="settle-hint" id="settleReward" hidden>成就达成 · 劳斯鸡！前往涂装工坊装备街头套装</p>
         <p class="settle-hint" id="settleRestartHint">挑战模式不可复活 · 按 <kbd data-keys="restart"></kbd> 键立即重开</p>
+        <p class="settle-hint" id="settleExpressHint" hidden>时间耗尽 · 按重开键再次接单</p>
       </div>
     </div>
+
+    <dialog id="multiModal" class="atlas-panel" aria-labelledby="multiTitle">
+      <svg class="splash" aria-hidden="true"><use href="#spray"/></svg>
+      <div class="atlas-heading">
+        <div><small>8-PLAYER EXPRESS GRAND PRIX</small><h2 id="multiTitle">八人急送大奖赛</h2></div>
+        <button type="button" id="closeMulti" class="atlas-resume" autofocus>返回 <kbd>ESC</kbd></button>
+      </div>
+      <p class="multi-lead">最多 8 人在两行四车道同时发车，各自透明并顶显 ID；时间耗尽或餐箱完好度归零即完赛，最终按赚取小费排名！</p>
+      <div class="multi-setup-row">
+        <label class="multi-field">
+          <span>我的车手 ID</span>
+          <div class="multi-name-wrap">
+            <input id="multiName" type="text" maxlength="10" autocomplete="off" spellcheck="false" value="鹈鹕一号" placeholder="输入车手昵称">
+            <button type="button" id="multiRandomName" title="随机切换预设车手代号" aria-label="随机切换预设车手代号">🎲</button>
+          </div>
+        </label>
+        <div class="multi-field">
+          <span>单人体验发车排位</span>
+          <div class="multi-row-pick" role="group" aria-label="发车排位">
+            <button type="button" data-grid-slot="5" aria-pressed="true">后排 2 号位<small>视野看全队</small></button>
+            <button type="button" data-grid-slot="1" aria-pressed="false">前排 2 号位<small>抢占头车</small></button>
+          </div>
+        </div>
+      </div>
+      <div class="multi-quick-box">
+        <div class="multi-weather-bar">
+          <span>开赛天气</span>
+          <div id="multiWeatherPick" class="multi-weather-pick" role="group" aria-label="八人急送开赛天气"></div>
+        </div>
+        <button type="button" id="startMultiOffline" class="multi-hero-btn">🏁 立即开赛 · 8 人同台急送（离线满员体验）</button>
+      </div>
+      <section class="multi-online-box" aria-labelledby="multiOnlineTitle">
+        <div class="multi-online-head">
+          <h3 id="multiOnlineTitle">实时联机房（最多 8 人）</h3>
+          <div class="multi-net-tabs" role="tablist" aria-label="联机方式">
+            <button type="button" role="tab" data-net-tab="p2p" aria-selected="true">🌐 P2P 无服直连</button>
+            <button type="button" role="tab" data-net-tab="ws" aria-selected="false">🖥️ 局域网/自建服</button>
+          </div>
+        </div>
+        <div id="multiPanelP2p" class="multi-net-panel">
+          <div class="multi-p2p-inputs">
+            <button type="button" id="multiCreateP2p" class="multi-p2p-create">⚡ 创建 P2P 房间</button>
+            <input id="multiP2pCode" type="text" maxlength="8" autocomplete="off" spellcheck="false" aria-label="P2P 房间码" placeholder="输入房间码">
+            <button type="button" id="multiJoinP2p">加入房间</button>
+          </div>
+          <div id="multiInviteCard" class="multi-invite-card" hidden>
+            <div class="multi-invite-code">
+              <small>P2P 房间码</small>
+              <strong id="multiShareCode">-----</strong>
+            </div>
+            <div class="multi-invite-btns">
+              <button type="button" id="multiCopyLink">📋 复制邀请链接</button>
+              <button type="button" id="multiCopyCode">复制房间码</button>
+              <button type="button" id="multiLeaveRoom" class="multi-leave-btn">退出房间</button>
+            </div>
+          </div>
+          <p class="multi-p2p-tip">优先 WebRTC 原生穿透直连，遇手机 5G / 对称 NAT 5 秒内自动无缝切云中继直通（零自建服，手机↔电脑互通）</p>
+        </div>
+        <div id="multiPanelWs" class="multi-net-panel" hidden>
+          <div class="multi-net-inputs">
+            <input id="multiServerUrl" type="text" value="ws://127.0.0.1:8787" aria-label="WebSocket 房间服地址" placeholder="ws://127.0.0.1:8787">
+            <button type="button" id="multiCreateRoom">创建房间</button>
+            <input id="multiRoomCode" type="text" maxlength="6" autocomplete="off" spellcheck="false" aria-label="4 位房间码" placeholder="房间码">
+            <button type="button" id="multiJoinRoom">加入房间</button>
+          </div>
+          <p class="multi-p2p-tip">本地或云服务器运行 <code>npm run server</code>（<code>node server/roomServer.mjs</code>）即可 100% 稳定中转</p>
+        </div>
+        <div id="multiGridPreview" class="multi-grid-preview" aria-label="2×4 发车位预览"></div>
+        <div class="multi-room-foot">
+          <span id="multiStatus" role="status">就绪 · 可离线满员体验，或点「创建 P2P 房间」零服务器邀请好友</span>
+          <button type="button" id="multiStartOnline" hidden disabled>🚀 房主全员发车</button>
+        </div>
+      </section>
+    </dialog>
+
+    <div id="multiSpectateBar" class="multi-spectate-bar" hidden>
+      <span id="multiSpectateLabel">已完赛 · 正在观战</span>
+      <button type="button" id="multiNextSpectate">切换观战</button>
+      <button type="button" id="multiFastSettle">直接结算榜单</button>
+    </div>
+
+    <div id="multiSettlement" class="settlement-overlay" role="dialog" aria-modal="true" aria-labelledby="multiSettleTitle" hidden>
+      <div class="settlement-card multi-settle-card">
+        <div class="settle-head">
+          <div class="settle-title-group">
+            <small class="settle-eyebrow">8-PLAYER PELICAN EXPRESS</small>
+            <h2 id="multiSettleTitle">八人急送 · 最终排名</h2>
+          </div>
+          <span id="multiMyRankBadge" class="multi-rank-pill">第 1 名 / 8</span>
+        </div>
+        <div class="multi-my-summary">
+          <div><span>赚取金额</span><b id="multiMyTips">¥0</b></div>
+          <div><span>完成单数</span><b id="multiMyDeliveries">0 单</b></div>
+          <div><span>行驶里程</span><b id="multiMyDistance">0.00 KM</b></div>
+        </div>
+        <div class="multi-table-wrap">
+          <table class="multi-rank-table" aria-label="八人急送最终排名表">
+            <thead>
+              <tr><th>名次</th><th>车手 ID</th><th>赚取金额</th><th>完成单数</th><th>里程</th><th>状态</th></tr>
+            </thead>
+            <tbody id="multiRankBody"></tbody>
+          </table>
+        </div>
+        <div class="settle-actions multi-settle-actions">
+          <button type="button" id="multiRematch" class="settle-primary">再来一局</button>
+          <button type="button" id="multiBackLobby" class="settle-shadow-btn">返回大厅</button>
+          <button type="button" id="multiExit" class="settle-secondary">退出多人</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="photoComicOverlay" aria-hidden="true" hidden>
+      <div class="photo-corner-tl"></div>
+      <div class="photo-corner-tr"></div>
+      <div class="photo-stamp">
+        <strong>HIGHWAY ATLAS // 高架环游</strong>
+        <small id="photoStampMeta">晴天 · 090 KM/H · GHOST1</small>
+      </div>
+    </div>
+
+    <aside id="photoToolbar" class="photo-toolbar" aria-label="高光拍立得控制栏" hidden>
+      <div class="photo-row photo-sliders">
+        <label><span>倾角</span><input id="photoRoll" type="range" min="-25" max="25" step="1" value="0" aria-label="相机倾角"><b id="photoRollVal">0°</b></label>
+        <label><span>焦段</span><input id="photoFov" type="range" min="28" max="80" step="1" value="46" aria-label="镜头视野"><b id="photoFovVal">46°</b></label>
+        <button id="photoFrameToggle" type="button" aria-pressed="true">漫画画框</button>
+      </div>
+      <div class="photo-row photo-bottom">
+        <div id="photoWeathers" class="photo-weathers" role="group" aria-label="天气滤镜"></div>
+        <div class="photo-actions">
+          <button id="photoCapture" type="button">📷 导出海报</button>
+          <button id="closePhotoMode" type="button">返回 <kbd>ESC</kbd></button>
+        </div>
+      </div>
+    </aside>
 
     <script type="module" src="./src/main.js"></script>
   </body>

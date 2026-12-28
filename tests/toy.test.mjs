@@ -27,11 +27,11 @@ function connect(t, initial = {}, methods = {}) {
   return { sdk, record, style, status, writes, reads, cloud };
 }
 
-test('personal top five deduplicates by run, not score, and ignores bad rows', () => {
+test('personal top three deduplicates by run, not score, and ignores bad rows', () => {
   const first = [run('a', 9), run('b', 9, 2), run('c', 8), run('d', 7), run('e', 6)];
   const next = [run('a', 9), run('f', 10), run('g', 0), run('h', 1.5), run('i', 99, -1), null];
   const top = mergeRuns(first, next);
-  assert.deepEqual(top.map(r => r.id), ['f', 'b', 'a', 'c', 'd']);
+  assert.deepEqual(top.map(r => r.id), ['f', 'b', 'a']);
   assert.deepEqual(mergeRuns(next, first, top), top);
 });
 
@@ -115,7 +115,7 @@ test('checkpoints arriving during a write are serialized and coalesced', async t
   await first;
   assert.equal(commits.length, 2);
   assert.ok(Buffer.byteLength(commits[1].highway_v1) <= 1024);
-  assert.deepEqual(JSON.parse(commits[1].highway_v1).runs.map(r => r.score), [7, 6, 5, 4, 3]);
+  assert.deepEqual(JSON.parse(commits[1].highway_v1).runs.map(r => r.score), [7, 6, 5]);
 });
 
 test('a lost confirmation after the first commit does not create a second save', async t => {

@@ -1,9 +1,12 @@
 import { createContainer } from '../platform/container.js';
 import { weatherKeys, weatherPresets } from '../config/weather.js';
-import { BIKE_LIVERIES, HELMET_SKINS, LAOSJI } from '../config/customization.js';
+import { BIKE_LIVERIES, HELMET_SKINS, LAOSJI, BIKE_TUNINGS, FLAME_THEMES } from '../config/customization.js';
 import { LAOSJI_TARGET } from '../config/achievements.js';
+import { ACHIEVEMENTS, PLATE_UNLOCK_BADGES } from '../config/badges.js';
 import { createKeybinds, formatKeyCode } from '../config/keybinds.js';
 import { LANE_COUNT } from '../world/trackMath.js';
+import { BOT_NAMES, MULTI_MAX_PLAYERS } from '../gameplay/multiplayerExpress.js';
+import { SAFE_RIDER_CALLSIGNS } from '../platform/inputSafety.js';
 import { createSwipeSteer } from './swipeSteer.js';
 
 const SWATCHES = ['#a993fc', '#ff7034', '#5471cd', '#ffd426', '#b6ecff', '#e8cf9b'];
@@ -240,6 +243,11 @@ export function createHUD(actions) {
   const eventBar = $('eventBar');
   const rewardToast = $('rewardToast');
   const weatherBoard = $('weatherBoard');
+  const weatherToggleBtn = $('weatherToggle');
+  const weatherToggleDot = $('weatherToggleDot');
+  const weatherToggleLabel = $('weatherToggleLabel');
+  const weatherLockBanner = $('weatherLockBanner');
+  const pauseWeatherLock = $('pauseWeatherLock');
   const presetsRoot = $('presets');
   const weatherIndex = $('weatherIndex');
   const weatherDetail = $('weatherDetail');
@@ -262,12 +270,23 @@ export function createHUD(actions) {
   const nearMissEl = $('nearMiss');
   const comboEl = $('combo');
   const instruments = $('instruments');
+  const draftMeter = $('draftMeter'), draftLabel = $('draftLabel'), draftFill = $('draftFill');
   const raceStats = $('raceStats');
   const scoreEl = $('score');
   const bestEl = $('bestScore');
+  const expressHud = $('expressHud');
+  const expressTimeEl = $('expressTime');
+  const expressIntegrityEl = $('expressIntegrity');
+  const expressOrderEl = $('expressOrder');
+  const expressGateEl = $('expressGate');
+  const expressStatsEl = $('expressStats');
+  const ghostDeltaEl = $('ghostDelta');
   const overdriveEl = $('overdrive');
   const odHint = $('odHint'), touchOverload = $('touchOverload');
   const overloadBanner = $('overloadBanner'), overloadLabel = $('overloadLabel');
+  const beatAlerts = $('beatAlerts'), syncBadge = $('syncBadge'), chorusBadge = $('chorusBadge');
+  const windBadge = $('windBadge'), thunderBadge = $('thunderBadge');
+  const roadworkBadge=$('roadworkBadge');
   const overloadChain = $('overloadChain'), overloadTime = $('overloadTime');
   // Dock the live banner in place of the duplicate OD row. No per-frame layout reads.
   const alerts = document.querySelector('.race-alerts');
@@ -289,6 +308,8 @@ export function createHUD(actions) {
   const pauseBack = $('pauseBack');
   const resume = $('resume');
   const driveSummary = $('driveSummary');
+  const pauseAutoWeather = $('pauseAutoWeather'), pauseWeatherPhysics = $('pauseWeatherPhysics');
+  const weatherPhysicsLabel = $('weatherPhysicsLabel');
   const systemSummary = $('systemSummary');
   const pages = {
     home: { panel: $('pauseHome') },
@@ -297,9 +318,61 @@ export function createHUD(actions) {
   };
   const startScreen = $('startScreen');
   const guideModal = $('guideModal');
+  const guideTabs = guideModal ? guideModal.querySelectorAll('[data-guide-tab]') : [];
+  const guideTabPanels = {
+    core: $('guideTabCore'),
+    modes: $('guideTabModes'),
+    world: $('guideTabWorld')
+  };
   const garageModal = $('garageModal');
   const keybindModal = $('keybindModal');
   const radioModal = $('radioModal');
+  const multiModal = $('multiModal');
+  const multiNameInput = $('multiName');
+  const multiRandomNameBtn = $('multiRandomName');
+  const multiWeatherPick = $('multiWeatherPick');
+  const multiNetTabs = multiModal ? multiModal.querySelectorAll('[data-net-tab]') : [];
+  const multiPanelP2p = $('multiPanelP2p');
+  const multiPanelWs = $('multiPanelWs');
+  const multiP2pCodeInput = $('multiP2pCode');
+  const multiInviteCard = $('multiInviteCard');
+  const multiShareCodeEl = $('multiShareCode');
+  const multiCopyLinkBtn = $('multiCopyLink');
+  const multiCopyCodeBtn = $('multiCopyCode');
+  const multiLeaveRoomBtn = $('multiLeaveRoom');
+  const multiServerUrlInput = $('multiServerUrl');
+  const multiRoomCodeInput = $('multiRoomCode');
+  const multiGridPreview = $('multiGridPreview');
+  const multiStatusEl = $('multiStatus');
+  const multiStartOnlineBtn = $('multiStartOnline');
+  const multiCountdownEl = $('multiCountdown');
+  const multiBoardEl = $('multiBoard');
+  const multiAliveTagEl = $('multiAliveTag');
+  const multiLiveListEl = $('multiLiveList');
+  const multiSpectateBar = $('multiSpectateBar');
+  const multiSpectateLabel = $('multiSpectateLabel');
+  const multiFastSettleBtn = $('multiFastSettle');
+  const multiSettlement = $('multiSettlement');
+  const multiMyRankBadge = $('multiMyRankBadge');
+  const multiMyTipsEl = $('multiMyTips');
+  const multiMyDeliveriesEl = $('multiMyDeliveries');
+  const multiMyDistanceEl = $('multiMyDistance');
+  const multiRankBody = $('multiRankBody');
+  const multiRowButtons = multiModal ? multiModal.querySelectorAll('[data-grid-slot]') : [];
+  let selectedGridSlot = 5;
+  let currentNetTab = 'p2p';
+  let currentInviteUrl = '';
+  let currentShareCode = '';
+  let callsignIndex = 0;
+  let verifiedMultiName = SAFE_RIDER_CALLSIGNS[0];
+  let plateFeedbackText = '';
+  let plateFeedbackError = false;
+  let lastMultiLiveKey = '', lastMultiSettleKey = '';
+  if (multiNameInput && actions.sdk) {
+    multiNameInput.readOnly = true;
+    multiNameInput.value = verifiedMultiName;
+    multiNameInput.title = 'B 站 Toy 环境下请点右侧骰子切换预设安全代号';
+  }
   const radioUI = bindRadio(actions, $, on);
   let radioTrigger;
   const keybindStatus = $('keybindStatus');
@@ -315,6 +388,30 @@ export function createHUD(actions) {
   const pauseQuality = $('pauseQuality');
   const qualityLabel = $('qualityLabel');
   const pauseRestart = $('pauseRestart');
+  const openPhotoModeBtn = $('openPhotoMode');
+  const photoToolbar = $('photoToolbar');
+  const photoComicOverlay = $('photoComicOverlay');
+  const photoStampMeta = $('photoStampMeta');
+  const photoRollInput = $('photoRoll');
+  const photoRollVal = $('photoRollVal');
+  const photoFovInput = $('photoFov');
+  const photoFovVal = $('photoFovVal');
+  const photoFrameToggle = $('photoFrameToggle');
+  const photoWeathersRoot = $('photoWeathers');
+  const photoCaptureBtn = $('photoCapture');
+  const closePhotoModeBtn = $('closePhotoMode');
+  const garageTabs = garageModal.querySelectorAll('[data-garage-tab]');
+  const garageTabPanels = {
+    look: $('garageTabLook'),
+    tuning: $('garageTabTuning'),
+    badges: $('garageTabBadges')
+  };
+  const badgeCountTag = $('badgeCountTag');
+  const badgeSummaryLine = $('badgeSummaryLine');
+  const plateForm = $('plateForm');
+  const plateInput = $('plateInput');
+  const savePlateBtn = $('savePlate');
+  const plateLockHint = $('plateLockHint');
 
   // Mobile compact top bar & collapsible weather drawer controls
   const drawerToggleBtn = $('drawerToggle');
@@ -334,6 +431,21 @@ export function createHUD(actions) {
   const rotateDismissBtn = $('rotateDismiss');
   const touchPortrait = window.matchMedia('(hover: none) and (pointer: coarse) and (orientation: portrait)');
   const settlementOverlay = $('settlementOverlay');
+  const settleEyebrow = $('settleEyebrow');
+  const settleTitle = $('settleTitle');
+  const settleTotalLabel = $('settleTotalLabel');
+  const settleBar1Label = $('settleBar1Label');
+  const settleBar2Label = $('settleBar2Label');
+  const settleBar3Label = $('settleBar3Label');
+  const settleStat1Label = $('settleStat1Label');
+  const settleStat2Label = $('settleStat2Label');
+  const settleStat3Label = $('settleStat3Label');
+  const settleStat4Label = $('settleStat4Label');
+  const settleStat1Unit = $('settleStat1Unit');
+  const settleStat2Unit = $('settleStat2Unit');
+  const settleStat3Unit = $('settleStat3Unit');
+  const settleStat4Unit = $('settleStat4Unit');
+  const settleExpressHint = $('settleExpressHint');
   const settleNewBest = $('settleNewBest');
   const settleScoreEl = $('settleScore');
   const settleBestEl = $('settleBest');
@@ -348,9 +460,18 @@ export function createHUD(actions) {
   const settleExtremeEl = $('settleExtreme');
   const settleBestComboEl = $('settleBestCombo');
   const settleRestartBtn = $('settleRestart');
+  const settleRetryShadowBtn = $('settleRetryShadow');
+  const settleShadowVerdict = $('settleShadowVerdict');
+  const settleActionsEl = $('settleActions');
   const settleCasualBtn = $('settleCasual');
+  const challengeTopGhostBtn = $('challengeTopGhost');
+  const shadowChallengeHint = $('shadowChallengeHint');
+  const shadowExtraWrap = $('shadowExtraWrap');
+  const shadowExtraList = $('shadowExtraList');
+  let topShadowId = '';
 
   let titleOpen = true;
+  let photoModeOpen = false;
   let drawerOpen = false;
   let isCrashing = false;
   let isChallengeGameOver = false;
@@ -449,6 +570,10 @@ export function createHUD(actions) {
     gesture();
     actions.resetRun();
   });
+  on(settleRetryShadowBtn, 'click', () => {
+    gesture();
+    actions.retryShadowChallenge?.();
+  });
   on(settleCasualBtn, 'click', () => {
     gesture();
     actions.setMode('casual');
@@ -516,6 +641,7 @@ export function createHUD(actions) {
     dismissSafety();
     setTitleOpen(true, true);
     $('startGame').focus({ preventScroll: true });
+    actions.onSafetyAccepted?.();
   }
   on(acceptSafety, 'click', acceptWarning);
 
@@ -540,16 +666,39 @@ export function createHUD(actions) {
     if (open) startScreen.scrollTop = 0;
   }
 
-  function setGuideOpen(open) {
+  let guideTrigger = null;
+  function setGuideTab(tab) {
+    const key = tab in guideTabPanels ? tab : 'core';
+    for (const btn of guideTabs) {
+      btn.setAttribute('aria-selected', String(btn.dataset.guideTab === key));
+    }
+    for (const [name, panel] of Object.entries(guideTabPanels)) {
+      if (panel) panel.hidden = name !== key;
+    }
+    if (guideModal) guideModal.scrollTop = 0;
+  }
+  for (const btn of guideTabs) {
+    on(btn, 'click', () => setGuideTab(btn.dataset.guideTab));
+  }
+
+  function setGuideOpen(open, trigger = null) {
     if (open === guideModal.open) return;
     if (open) {
+      if (safetyScreen.open) return;
       setRadioModalOpen(false);
       setGarageModalOpen(false);
-      if (pauseModal.open) actions.setPauseMenuOpen(false);
+      setKeybindModalOpen(false);
+      setMultiModalOpen(false);
       clearInputs();
+      guideTrigger = trigger || document.activeElement;
+      setGuideTab('core');
       guideModal.showModal();
       guideModal.scrollTop = 0;
-    } else guideModal.close();
+    } else {
+      guideModal.close();
+      guideTrigger?.focus?.({ preventScroll: true });
+      guideTrigger = null;
+    }
   }
 
   function showPage(name) {
@@ -575,11 +724,39 @@ export function createHUD(actions) {
 
   function refreshRuns() {
     const runs = actions.getRuns();
-    $('runsEmpty').hidden = runs.length > 0;
+    const shadowRuns = actions.getShadowRuns?.() || [];
+    const shadowById = new Map();
+    for (let i = 0; i < shadowRuns.length; i++) {
+      shadowById.set(shadowRuns[i].id, shadowRuns[i]);
+    }
+
+    const topChallengeShadow = shadowRuns.find(r => r.mode === 'challenge') || shadowRuns[0] || null;
+    topShadowId = topChallengeShadow ? topChallengeShadow.id : '';
+    if (challengeTopGhostBtn) {
+      challengeTopGhostBtn.disabled = !topChallengeShadow;
+      if (topChallengeShadow) {
+        const scoreLabel = topChallengeShadow.mode === 'express'
+          ? `急送 ¥${topChallengeShadow.score.toLocaleString('en-US')}`
+          : `${topChallengeShadow.score.toLocaleString('en-US')} 分`;
+        challengeTopGhostBtn.textContent = `⚡ 挑战当前最高分影子 · ${scoreLabel}`;
+        const wLabel = weatherPresets[topChallengeShadow.initialWeather]?.label || '';
+        if (shadowChallengeHint) {
+          shadowChallengeHint.textContent = `复现同车流种子 + 同气象演变（${wLabel}开局）`;
+        }
+      } else {
+        challengeTopGhostBtn.textContent = '⚡ 挑战当前最高分影子';
+        if (shadowChallengeHint) {
+          shadowChallengeHint.textContent = '完成一局挑战或急送即可生成可挑战影子（同车流 · 同气象）';
+        }
+      }
+    }
+
+    $('runsEmpty').hidden = runs.length > 0 || shadowRuns.length > 0;
     const date = new Intl.DateTimeFormat('zh-CN', {
       year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
     });
-    const rows = runs.map(({ score, at }, i) => {
+    const shownShadowIds = new Set();
+    const rows = runs.map(({ id, score, at }, i) => {
       const row = document.createElement('li');
       const rank = document.createElement('b');
       const points = document.createElement('strong');
@@ -589,18 +766,70 @@ export function createHUD(actions) {
       time.dateTime = new Date(at).toISOString();
       time.textContent = date.format(at);
       row.append(rank, points, time);
+      if (id && shadowById.has(id)) {
+        shownShadowIds.add(id);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'shadow-row-btn';
+        btn.dataset.shadowId = id;
+        btn.textContent = '挑战此影';
+        row.classList.add('has-shadow');
+        row.append(btn);
+      }
       return row;
     });
     $('runList').replaceChildren(...rows);
+
+    const extraShadows = shadowRuns.filter(r => !shownShadowIds.has(r.id));
+    if (shadowExtraWrap && shadowExtraList) {
+      shadowExtraWrap.hidden = extraShadows.length === 0;
+      const extraRows = extraShadows.map(rec => {
+        const row = document.createElement('li');
+        row.className = 'has-shadow';
+        const tag = document.createElement('b');
+        tag.textContent = rec.mode === 'express' ? '急送' : '挑战';
+        const pts = document.createElement('strong');
+        pts.textContent = rec.mode === 'express'
+          ? `¥${rec.score.toLocaleString('en-US')}`
+          : rec.score.toLocaleString('en-US');
+        const meta = document.createElement('time');
+        const wLabel = weatherPresets[rec.initialWeather]?.label || '';
+        meta.textContent = `${wLabel} · ${date.format(rec.at)}`;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'shadow-row-btn';
+        btn.dataset.shadowId = rec.id;
+        btn.textContent = '挑战此影';
+        row.append(tag, pts, meta, btn);
+        return row;
+      });
+      shadowExtraList.replaceChildren(...extraRows);
+    }
+  }
+  function closeRunsModal() {
+    if (runsModal.open) runsModal.close();
   }
   function openRuns() {
     refreshRuns();
     runsModal.showModal();
     runsModal.scrollTop = 0;
   }
+  on(challengeTopGhostBtn, 'click', () => {
+    if (!topShadowId) return;
+    gesture();
+    actions.startShadowChallenge?.(topShadowId);
+  });
+  for (const listEl of [$('runList'), shadowExtraList]) {
+    on(listEl, 'click', e => {
+      const btn = e.target.closest('button[data-shadow-id]');
+      if (!btn) return;
+      gesture();
+      actions.startShadowChallenge?.(btn.dataset.shadowId);
+    });
+  }
   on($('openRuns'), 'click', openRuns);
   on($('settleRuns'), 'click', openRuns);
-  on($('closeRuns'), 'click', () => runsModal.close());
+  on($('closeRuns'), 'click', closeRunsModal);
 
   function setPauseMenuOpen(open) {
     if (!open) {
@@ -608,6 +837,8 @@ export function createHUD(actions) {
       if (runsModal.open) runsModal.close();
       setGarageModalOpen(false);
       setKeybindModalOpen(false);
+      setMultiModalOpen(false);
+      setGuideOpen(false);
     }
     if (open === pauseModal.open) return;
     if (open) {
@@ -617,6 +848,8 @@ export function createHUD(actions) {
       $('resumeLabel').textContent = titleOpen ? '返回标题' : '继续游戏';
       pauseRestart.hidden = titleOpen;
       pauseRestart.disabled = titleOpen;
+      openPhotoModeBtn.hidden = titleOpen;
+      openPhotoModeBtn.disabled = titleOpen;
       pauseModal.showModal();
       pauseModal.scrollTop = 0;
     } else pauseModal.close();
@@ -731,11 +964,114 @@ export function createHUD(actions) {
       return card;
     });
   }
+  function setGarageTab(name) {
+    const active = name in garageTabPanels ? name : 'look';
+    for (const tab of garageTabs) {
+      tab.setAttribute('aria-selected', String(tab.dataset.garageTab === active));
+    }
+    for (const [key, panel] of Object.entries(garageTabPanels)) {
+      panel.hidden = key !== active;
+    }
+    garageModal.scrollTop = 0;
+    actions.onGarageTabChange?.(active);
+  }
+  for (const tab of garageTabs) {
+    on(tab, 'click', () => setGarageTab(tab.dataset.garageTab));
+  }
+
   const liveryCards = makeCards($('liveryList'), BIKE_LIVERIES, 'livery', actions.setLivery);
   const helmetCards = makeCards($('helmetList'), HELMET_SKINS, 'helmet', actions.setHelmetSkin);
+  const tuningCards = BIKE_TUNINGS.map(tuning => {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.dataset.tuning = tuning.id;
+    const title = document.createElement('strong');
+    title.textContent = tuning.name;
+    const tag = document.createElement('span');
+    tag.className = 'tuning-tag';
+    tag.textContent = tuning.tag;
+    const desc = document.createElement('small');
+    desc.className = 'tuning-desc';
+    desc.textContent = tuning.desc;
+    card.append(title, tag, desc);
+    on(card, 'click', () => actions.setTuning?.(tuning.id));
+    $('tuningList').append(card);
+    return card;
+  });
+  const flameCards = FLAME_THEMES.map(flame => {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.dataset.flame = flame.id;
+    const swatch = document.createElement('span');
+    swatch.className = 'flame-swatch';
+    swatch.setAttribute('aria-hidden', 'true');
+    swatch.style.setProperty('--flame0', flame.swatches[0]);
+    swatch.style.setProperty('--flame1', flame.swatches[1]);
+    const label = document.createElement('span');
+    label.textContent = flame.name;
+    const note = document.createElement('small');
+    note.textContent = flame.unlockBadges ? `需 ${flame.unlockBadges} 徽章` : '原厂自带';
+    card.append(swatch, label, note);
+    on(card, 'click', () => actions.setFlame?.(flame.id));
+    $('flameList').append(card);
+    return { card, note, flame };
+  });
+  function setPlateFeedback(message, isError = false) {
+    plateFeedbackText = message || '';
+    plateFeedbackError = !!isError;
+    if (plateLockHint && plateFeedbackText) {
+      plateLockHint.textContent = plateFeedbackText;
+      plateLockHint.classList.toggle('error', plateFeedbackError);
+    }
+  }
+  let plateChecking = false;
+  on(plateForm, 'submit', async e => {
+    e.preventDefault();
+    if (plateChecking) return;
+    plateChecking = true;
+    const prevLabel = savePlateBtn.textContent;
+    savePlateBtn.disabled = true;
+    savePlateBtn.textContent = '校验中…';
+    setPlateFeedback('正在进行内容安全检测…', false);
+    try {
+      const res = await actions.setPlate?.(plateInput.value);
+      if (res && typeof res === 'object' && res.ok === false) {
+        setPlateFeedback(res.reason || '尾牌未通过安全检测', true);
+      } else if (typeof res === 'string') {
+        plateInput.value = res;
+        setPlateFeedback(`已保存 · ${res}`, false);
+      }
+    } finally {
+      plateChecking = false;
+      savePlateBtn.textContent = prevLabel;
+      savePlateBtn.disabled = plateInput.disabled;
+    }
+  });
+  const badgeCards = ACHIEVEMENTS.map(badge => {
+    const item = document.createElement('div');
+    item.className = 'badge-card';
+    item.dataset.badge = badge.id;
+    const icon = document.createElement('span');
+    icon.className = 'badge-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = badge.icon;
+    const meta = document.createElement('div');
+    meta.className = 'badge-meta';
+    const title = document.createElement('strong');
+    title.textContent = badge.name;
+    const desc = document.createElement('small');
+    desc.textContent = badge.desc;
+    meta.append(title, desc);
+    const stateEl = document.createElement('span');
+    stateEl.className = 'badge-state';
+    stateEl.textContent = '未解锁';
+    item.append(icon, meta, stateEl);
+    $('badgeGrid').append(item);
+    return { item, stateEl, id: badge.id };
+  });
   const outfitButton = $('toggleOutfit');
   on(outfitButton, 'click', () => actions.setOutfit(outfitButton.getAttribute('aria-pressed') === 'true' ? 'classic' : LAOSJI.id));
-  function syncGarage(paint, helmet, equipped, best) {
+  function syncGarage(paint, helmet, equipped, best, extras = null) {
     const locked = best < LAOSJI_TARGET;
     document.body.classList.toggle('graffiti', equipped);
     $('rewardState').textContent = locked ? '成就限定 · 街头套装' : equipped ? '街头套装 · 已装备' : '成就达成 · 街头套装';
@@ -746,6 +1082,54 @@ export function createHUD(actions) {
     outfitButton.textContent = locked ? '未解锁' : equipped ? '卸下套装' : '装备套装';
     for (const card of liveryCards) card.setAttribute('aria-pressed', String(!equipped && card.dataset.livery === paint.id));
     for (const card of helmetCards) card.setAttribute('aria-pressed', String(!equipped && card.dataset.helmet === helmet.id));
+    if (extras) {
+      const {
+        tuningId = 'balanced',
+        flameId = 'stock',
+        plateText = 'GHOST1',
+        unlockedIds = [],
+        unlockedCount = 0,
+        plateUnlocked = false
+      } = extras;
+      for (const card of tuningCards) {
+        card.setAttribute('aria-pressed', String(card.dataset.tuning === tuningId));
+      }
+      for (let i = 0; i < flameCards.length; i++) {
+        const { card, note, flame } = flameCards[i];
+        const unlocked = unlockedCount >= flame.unlockBadges;
+        card.disabled = !unlocked;
+        card.setAttribute('aria-pressed', String(unlocked && flame.id === flameId));
+        note.textContent = !unlocked ? `需 ${flame.unlockBadges} 徽章` : flame.unlockBadges ? '已解锁' : '原厂自带';
+      }
+      plateInput.disabled = !plateUnlocked;
+      savePlateBtn.disabled = !plateUnlocked || plateChecking;
+      if (document.activeElement !== plateInput && plateInput.value !== plateText) {
+        plateInput.value = plateText;
+      }
+      if (!plateUnlocked) {
+        plateFeedbackText = '';
+        plateFeedbackError = false;
+        plateLockHint.classList.remove('error');
+        plateLockHint.textContent = `解锁 ${PLATE_UNLOCK_BADGES} 枚成就开启 (${unlockedCount}/${PLATE_UNLOCK_BADGES})`;
+      } else if (plateFeedbackText) {
+        plateLockHint.textContent = plateFeedbackText;
+        plateLockHint.classList.toggle('error', plateFeedbackError);
+      } else {
+        plateLockHint.classList.remove('error');
+        plateLockHint.textContent = actions.sdk
+          ? '已解锁 · 支持 6 位字母/数字/-（保存时经安全检测）'
+          : '已解锁 · 支持 6 位字母/数字/-';
+      }
+      const unlockedSet = new Set(unlockedIds);
+      badgeCountTag.textContent = `${unlockedCount}/${ACHIEVEMENTS.length}`;
+      badgeSummaryLine.textContent = `成就解锁进度：${unlockedCount} / ${ACHIEVEMENTS.length} · ${PLATE_UNLOCK_BADGES} 枚解锁尾牌 · 3/6/9/12 枚解锁专属尾焰`;
+      for (let i = 0; i < badgeCards.length; i++) {
+        const b = badgeCards[i];
+        const ok = unlockedSet.has(b.id);
+        b.item.classList.toggle('unlocked', ok);
+        b.stateEl.textContent = ok ? '已解锁' : '未解锁';
+      }
+    }
     $('garageSummary').textContent = equipped ? '劳斯鸡 · 街头套装' : paint.name + ' · ' + helmet.name;
     $('riderCaption').textContent = equipped ? '劳斯鸡 · 街头套装' : '鹈鹕骑手 ' + paint.name;
   }
@@ -758,6 +1142,7 @@ export function createHUD(actions) {
       setKeybindModalOpen(false);
       if (!titleOpen && !pauseModal.open) actions.setPauseMenuOpen(true);
       clearInputs();
+      setGarageTab('look');
       $('closeGarage').firstElementChild.textContent = pauseModal.open ? '返回设置' : '返回标题';
       garageModal.showModal();
       garageModal.scrollTop = 0;
@@ -799,6 +1184,315 @@ export function createHUD(actions) {
   on($('closeRadio'), 'click', () => setRadioModalOpen(false));
   on(radioModal, 'cancel', e => { e.preventDefault(); setRadioModalOpen(false); });
 
+  function setMultiNetTab(tab) {
+    currentNetTab = tab === 'ws' ? 'ws' : 'p2p';
+    for (const btn of multiNetTabs) {
+      btn.setAttribute('aria-selected', String(btn.dataset.netTab === currentNetTab));
+    }
+    if (multiPanelP2p) multiPanelP2p.hidden = currentNetTab !== 'p2p';
+    if (multiPanelWs) multiPanelWs.hidden = currentNetTab !== 'ws';
+  }
+
+  async function copyTextWithFeedback(text, btn, doneLabel) {
+    if (!text) return;
+    let ok = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch { /* fallback below */ }
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        ta.remove();
+      } catch { /* ignore */ }
+    }
+    if (btn) {
+      const prev = btn.dataset.origLabel || btn.textContent;
+      btn.dataset.origLabel = prev;
+      btn.textContent = ok ? doneLabel : '请手动复制';
+      setTimeout(() => { btn.textContent = prev; }, 1600);
+    }
+  }
+
+  function renderMultiGrid(room = null) {
+    if (!multiGridPreview) return;
+    const myName = verifiedMultiName || SAFE_RIDER_CALLSIGNS[0];
+    const bySlot = new Map();
+    if (room && Array.isArray(room.players)) {
+      for (const p of room.players) bySlot.set(p.slot, p);
+    }
+    const mySlot = room && Number.isInteger(room.mySlot) ? room.mySlot : selectedGridSlot;
+    const cells = [];
+    for (let i = 0; i < MULTI_MAX_PLAYERS; i++) {
+      const cell = document.createElement('div');
+      cell.className = 'multi-grid-cell';
+      const rowLabel = i < 4 ? `前排 ${(i & 3) + 1}道` : `后排 ${(i & 3) + 1}道`;
+      const small = document.createElement('small');
+      const nameEl = document.createElement('b');
+      if (room) {
+        const p = bySlot.get(i);
+        if (p) {
+          cell.classList.add(i === mySlot ? 'me' : 'human');
+          const rttTag = room.transport === 'p2p'
+            ? (p.viaRelay
+              ? (Number.isFinite(p.rttMs) && p.rttMs > 0 ? ` · 中继 ${p.rttMs}ms` : ' · 云中继')
+              : (Number.isFinite(p.rttMs) && p.rttMs > 0 ? ` · ${p.rttMs}ms` : ''))
+            : '';
+          small.textContent = rowLabel + rttTag;
+          nameEl.textContent = p.name + (i === room.hostSlot ? ' ★' : '');
+        } else {
+          small.textContent = rowLabel;
+          nameEl.textContent = `AI · ${BOT_NAMES[i]}`;
+        }
+      } else {
+        small.textContent = rowLabel;
+        if (i === mySlot) {
+          cell.classList.add('me');
+          nameEl.textContent = `${myName} (我)`;
+        } else {
+          nameEl.textContent = `AI · ${BOT_NAMES[i]}`;
+        }
+      }
+      cell.append(small, nameEl);
+      cells.push(cell);
+    }
+    multiGridPreview.replaceChildren(...cells);
+  }
+
+  function setMultiStatus(text) {
+    if (multiStatusEl) multiStatusEl.textContent = text;
+  }
+
+  function syncMultiLobby(room) {
+    renderMultiGrid(room);
+    if (multiStartOnlineBtn) {
+      const isHost = !!(room && room.mySlot === room.hostSlot && !room.started);
+      multiStartOnlineBtn.hidden = !room;
+      multiStartOnlineBtn.disabled = !isHost;
+      multiStartOnlineBtn.textContent = isHost ? '🚀 房主全员发车' : '等待房主发车…';
+    }
+    const isP2p = room?.transport === 'p2p';
+    currentShareCode = isP2p && room.roomCode ? room.roomCode : '';
+    currentInviteUrl = isP2p && room.inviteUrl ? room.inviteUrl : '';
+    if (multiInviteCard) multiInviteCard.hidden = !currentShareCode;
+    if (multiShareCodeEl && currentShareCode) multiShareCodeEl.textContent = currentShareCode;
+    if (multiCopyLinkBtn) multiCopyLinkBtn.hidden = !currentInviteUrl;
+    if (isP2p && room.roomCode && multiP2pCodeInput && document.activeElement !== multiP2pCodeInput) {
+      multiP2pCodeInput.value = room.roomCode;
+    } else if (!isP2p && room?.roomCode && multiRoomCodeInput && document.activeElement !== multiRoomCodeInput) {
+      multiRoomCodeInput.value = room.roomCode;
+    }
+  }
+
+  function prefillMultiInvite({ p2pCode = '', wsUrl = '', wsRoom = '' } = {}) {
+    if (p2pCode) {
+      setMultiNetTab('p2p');
+      if (multiP2pCodeInput) multiP2pCodeInput.value = p2pCode;
+      setMultiStatus(`已识别邀请房间 ${p2pCode} · 确认车手 ID 后点击「加入房间」即可 P2P 直连`);
+      setMultiModalOpen(true);
+    } else if (wsRoom) {
+      setMultiNetTab('ws');
+      if (wsUrl && multiServerUrlInput) multiServerUrlInput.value = wsUrl;
+      if (multiRoomCodeInput) multiRoomCodeInput.value = wsRoom;
+      setMultiStatus(`已识别房间 ${wsRoom} · 点击「加入房间」即可连接`);
+      setMultiModalOpen(true);
+    }
+  }
+
+  function setMultiModalOpen(open) {
+    if (!multiModal || open === multiModal.open) return;
+    if (open) {
+      if (safetyScreen.open) return;
+      setRadioModalOpen(false);
+      setGuideOpen(false);
+      setGarageModalOpen(false);
+      setKeybindModalOpen(false);
+      if (runsModal.open) runsModal.close();
+      clearInputs();
+      renderMultiGrid(actions.getMultiRoomState?.() || null);
+      multiModal.showModal();
+      multiModal.scrollTop = 0;
+    } else {
+      multiModal.close();
+    }
+    actions.onMultiModalChange?.(open);
+  }
+
+  for (const btn of multiRowButtons) {
+    on(btn, 'click', () => {
+      selectedGridSlot = Number(btn.dataset.gridSlot) || 5;
+      for (const b of multiRowButtons) b.setAttribute('aria-pressed', String(b === btn));
+      renderMultiGrid(actions.getMultiRoomState?.() || null);
+    });
+  }
+  function setVerifiedMultiName(name) {
+    const clean = String(name || '').trim();
+    if (!clean) return;
+    verifiedMultiName = clean;
+    if (multiNameInput && document.activeElement !== multiNameInput) multiNameInput.value = clean;
+    renderMultiGrid(actions.getMultiRoomState?.() || null);
+  }
+
+  on(multiRandomNameBtn, 'click', () => {
+    gesture();
+    callsignIndex = (callsignIndex + 1) % SAFE_RIDER_CALLSIGNS.length;
+    const nextName = SAFE_RIDER_CALLSIGNS[callsignIndex];
+    verifiedMultiName = nextName;
+    if (multiNameInput) multiNameInput.value = nextName;
+    renderMultiGrid(actions.getMultiRoomState?.() || null);
+  });
+  on(multiNameInput, 'input', () => {
+    if (actions.sdk) return;
+    const typed = (multiNameInput.value || '').trim();
+    if (typed) verifiedMultiName = typed;
+    renderMultiGrid(actions.getMultiRoomState?.() || null);
+  });
+  on($('openTitleMulti'), 'click', () => { gesture(); setMultiModalOpen(true); });
+  on($('openPauseMulti'), 'click', () => { gesture(); setMultiModalOpen(true); });
+  on($('closeMulti'), 'click', () => setMultiModalOpen(false));
+  on(multiModal, 'cancel', e => { e.preventDefault(); setMultiModalOpen(false); });
+  on($('startMultiOffline'), 'click', () => {
+    gesture();
+    actions.startMultiOffline?.({
+      localSlot: selectedGridSlot,
+      localName: multiNameInput?.value || '鹈鹕一号'
+    });
+  });
+  for (const tabBtn of multiNetTabs) {
+    on(tabBtn, 'click', () => setMultiNetTab(tabBtn.dataset.netTab));
+  }
+  on($('multiCreateP2p'), 'click', () => {
+    gesture();
+    setMultiNetTab('p2p');
+    actions.createMultiP2p?.(multiNameInput?.value || '房主01');
+  });
+  let lastWeatherName = '晴天';
+  let lastWeatherLocked = false;
+  function refreshWeatherToggleLabel() {
+    if (!weatherToggleLabel) return;
+    const label = weatherBoard?.classList.contains('collapsed')
+      ? (lastWeatherLocked ? `${lastWeatherName} 🔒` : lastWeatherName)
+      : '气象台';
+    if (weatherToggleLabel.textContent !== label) weatherToggleLabel.textContent = label;
+  }
+  function setWeatherBoardCollapsed(collapsed) {
+    if (!weatherBoard) return;
+    const isCollapsed = !!collapsed;
+    weatherBoard.classList.toggle('collapsed', isCollapsed);
+    if (weatherToggleBtn) weatherToggleBtn.setAttribute('aria-expanded', String(!isCollapsed));
+    refreshWeatherToggleLabel();
+  }
+  on(weatherToggleBtn, 'click', () => {
+    gesture();
+    setWeatherBoardCollapsed(!weatherBoard.classList.contains('collapsed'));
+  });
+
+  const multiWeatherButtons = multiWeatherPick ? weatherKeys.map((key, i) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.multiWeather = key;
+    btn.setAttribute('aria-pressed', 'false');
+    const swatch = document.createElement('i');
+    btn.style.setProperty('--swatch', SWATCHES[i]);
+    btn.append(swatch, weatherPresets[key].label);
+    multiWeatherPick.append(btn);
+    on(btn, 'click', () => {
+      gesture();
+      actions.setMultiWeather?.(key);
+    });
+    return btn;
+  }) : [];
+
+  function extractP2pCode(raw) {
+    const str = String(raw || '').trim();
+    if (!str) return '';
+    try {
+      if (/^https?:\/\//i.test(str) || str.includes('?p2p=') || str.includes('&p2p=')) {
+        const u = new URL(str, window.location.href);
+        const param = u.searchParams.get('p2p');
+        if (param) return param.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+      }
+    } catch { /* fallback to raw code */ }
+    return str.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  }
+  on(multiP2pCodeInput, 'input', () => {
+    const cleaned = extractP2pCode(multiP2pCodeInput.value);
+    if (cleaned !== multiP2pCodeInput.value) multiP2pCodeInput.value = cleaned;
+  });
+  on(multiP2pCodeInput, 'keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      gesture();
+      setMultiNetTab('p2p');
+      actions.joinMultiP2p?.(extractP2pCode(multiP2pCodeInput.value), multiNameInput?.value || '骑手');
+    }
+  });
+  on(multiRoomCodeInput, 'keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      gesture();
+      setMultiNetTab('ws');
+      actions.joinMultiRoom?.(multiServerUrlInput?.value, multiRoomCodeInput.value, multiNameInput?.value || '骑手');
+    }
+  });
+
+  on($('multiJoinP2p'), 'click', () => {
+    gesture();
+    setMultiNetTab('p2p');
+    actions.joinMultiP2p?.(extractP2pCode(multiP2pCodeInput?.value), multiNameInput?.value || '骑手');
+  });
+  on(multiCopyLinkBtn, 'click', () => {
+    gesture();
+    copyTextWithFeedback(currentInviteUrl || currentShareCode, multiCopyLinkBtn, '✓ 已复制链接!');
+  });
+  on(multiCopyCodeBtn, 'click', () => {
+    gesture();
+    copyTextWithFeedback(currentShareCode, multiCopyCodeBtn, '✓ 已复制码!');
+  });
+  on(multiLeaveRoomBtn, 'click', () => {
+    gesture();
+    actions.leaveMultiRoom?.();
+  });
+  on($('multiCreateRoom'), 'click', () => {
+    gesture();
+    setMultiNetTab('ws');
+    actions.createMultiRoom?.(multiServerUrlInput?.value, multiNameInput?.value || '房主01');
+  });
+  on($('multiJoinRoom'), 'click', () => {
+    gesture();
+    setMultiNetTab('ws');
+    actions.joinMultiRoom?.(multiServerUrlInput?.value, multiRoomCodeInput?.value, multiNameInput?.value || '骑手');
+  });
+  on(multiStartOnlineBtn, 'click', () => {
+    gesture();
+    actions.startMultiOnline?.();
+  });
+  on($('multiNextSpectate'), 'click', () => { gesture(); actions.cycleMultiSpectate?.(); });
+  on(multiFastSettleBtn, 'click', () => { gesture(); actions.fastForwardMulti?.(); });
+  on($('multiRematch'), 'click', () => {
+    gesture();
+    actions.rematchMulti?.({
+      localSlot: selectedGridSlot,
+      localName: multiNameInput?.value || '鹈鹕一号'
+    });
+  });
+  on($('multiBackLobby'), 'click', () => {
+    gesture();
+    actions.exitMulti?.(true);
+  });
+  on($('multiExit'), 'click', () => {
+    gesture();
+    actions.exitMulti?.(false);
+  });
+  renderMultiGrid(null);
+
   function toggleMenu(event) {
     if (!pauseModal.open) event?.currentTarget.focus({ preventScroll: true });
     gesture();
@@ -808,8 +1502,10 @@ export function createHUD(actions) {
   setTitleOpen(true, true);
   on($('startGame'), 'click', e => actions.startGame(e.isTrusted));
   on($('openSettings'), 'click', toggleMenu);
-  on($('openGuide'), 'click', () => setGuideOpen(true));
+  on($('openGuide'), 'click', e => setGuideOpen(true, e.currentTarget));
+  on($('openPauseGuide'), 'click', e => setGuideOpen(true, e.currentTarget));
   on($('closeGuide'), 'click', () => setGuideOpen(false));
+  on(guideModal, 'cancel', e => { e.preventDefault(); setGuideOpen(false); });
   on($('menu'), 'click', toggleMenu);
   on($('mobileMenu'), 'click', toggleMenu);
   on($('resume'), 'click', toggleMenu);
@@ -823,11 +1519,85 @@ export function createHUD(actions) {
   on(pauseRadio, 'click', actions.toggleRadio);
   on(pauseFullscreen, 'click', () => { gesture(); toggleDisplay(); });
   on(pauseQuality, 'click', actions.toggleQuality);
+  on(pauseAutoWeather, 'click', actions.toggleAutoWeather);
+  on(pauseWeatherPhysics, 'click', actions.cycleWeatherPhysicsPolicy);
   on(pauseRestart, 'click', () => {
     if (titleOpen) return;
     gesture();
     actions.resetRun();
     actions.setPauseMenuOpen(false);
+  });
+  on(openPhotoModeBtn, 'click', () => {
+    if (titleOpen) return;
+    gesture();
+    actions.setPhotoModeOpen?.(true);
+  });
+
+  const photoWeatherButtons = weatherKeys.map((key, i) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.photoWeather = key;
+    const swatch = document.createElement('i');
+    btn.style.setProperty('--swatch', SWATCHES[i]);
+    btn.append(swatch, weatherPresets[key].label);
+    photoWeathersRoot.append(btn);
+    on(btn, 'click', () => {
+      gesture();
+      actions.setPhotoWeather?.(key);
+    });
+    return btn;
+  });
+
+  function syncPhotoUI(state) {
+    if (!state) return;
+    const rollDeg = Math.round((state.roll || 0) * 180 / Math.PI);
+    const fovDeg = Math.round(state.fov || 46);
+    photoRollInput.value = String(rollDeg);
+    photoRollVal.textContent = `${rollDeg}°`;
+    photoFovInput.value = String(fovDeg);
+    photoFovVal.textContent = `${fovDeg}°`;
+    photoFrameToggle.setAttribute('aria-pressed', String(!!state.comicFrame));
+    photoComicOverlay.hidden = !photoModeOpen || !state.comicFrame;
+    for (let i = 0; i < photoWeatherButtons.length; i++) {
+      photoWeatherButtons[i].setAttribute('aria-pressed', String(weatherKeys[i] === state.weatherKey));
+    }
+    const wLabel = weatherPresets[state.weatherKey]?.label || '';
+    const meta = `${wLabel} · ${Math.round(state.speedKmh || 0)} KM/H · ${state.plateText || 'GHOST1'}`;
+    if (photoStampMeta.textContent !== meta) photoStampMeta.textContent = meta;
+  }
+
+  function setPhotoModeOpen(open, state = null) {
+    photoModeOpen = !!open;
+    document.body.classList.toggle('photo-mode', photoModeOpen);
+    photoToolbar.hidden = !photoModeOpen;
+    photoComicOverlay.hidden = !photoModeOpen || !state?.comicFrame;
+    if (photoModeOpen) {
+      clearInputs();
+      syncPhotoUI(state);
+    }
+  }
+
+  on(photoRollInput, 'input', () => {
+    const deg = photoRollInput.valueAsNumber;
+    photoRollVal.textContent = `${Math.round(deg)}°`;
+    actions.setPhotoParams?.({ roll: deg * Math.PI / 180 });
+  });
+  on(photoFovInput, 'input', () => {
+    const fov = photoFovInput.valueAsNumber;
+    photoFovVal.textContent = `${Math.round(fov)}°`;
+    actions.setPhotoParams?.({ fov });
+  });
+  on(photoFrameToggle, 'click', () => {
+    const next = photoFrameToggle.getAttribute('aria-pressed') !== 'true';
+    actions.setPhotoParams?.({ comicFrame: next });
+  });
+  on(photoCaptureBtn, 'click', () => {
+    gesture();
+    actions.capturePhoto?.();
+  });
+  on(closePhotoModeBtn, 'click', () => {
+    gesture();
+    actions.setPhotoModeOpen?.(false);
   });
 
   function createPreset(root, key, i) {
@@ -896,7 +1666,7 @@ export function createHUD(actions) {
   }
 
   function touchBlocked() {
-    return titleOpen || guideModal.open || pauseModal.open || radioModal.open || isCrashing || isChallengeGameOver || isSettlementOpen;
+    return titleOpen || photoModeOpen || guideModal.open || pauseModal.open || radioModal.open || multiModal?.open || isCrashing || isChallengeGameOver || isSettlementOpen;
   }
 
   // Capture each finger independently, even when a second finger presses the same button.
@@ -1004,10 +1774,18 @@ export function createHUD(actions) {
   });
   on(canvas, 'pointermove', e => {
     if (dragPointerId !== e.pointerId) return;
-    actions.dragCamera(e.clientX - lastX, e.clientY - lastY);
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    if (photoModeOpen) actions.dragPhotoCamera?.(dx, dy);
+    else actions.dragCamera(dx, dy);
     lastX = e.clientX;
     lastY = e.clientY;
   });
+  on(canvas, 'wheel', e => {
+    if (!photoModeOpen) return;
+    e.preventDefault();
+    actions.zoomPhotoCamera?.(e.deltaY);
+  }, { passive: false });
   const endCanvasDrag = e => {
     if (dragPointerId === e.pointerId) dragPointerId = null;
   };
@@ -1037,6 +1815,13 @@ export function createHUD(actions) {
       }
       return; // Leave native button, slider and tab navigation intact.
     }
+    if (multiModal?.open) {
+      if (escape) {
+        e.preventDefault();
+        if (!e.repeat) setMultiModalOpen(false);
+      }
+      return;
+    }
     // A held confirmation key must not activate the newly focused control.
     if (activate && e.repeat && (titleOpen || pauseModal.open)) {
       e.preventDefault();
@@ -1046,6 +1831,15 @@ export function createHUD(actions) {
       if (escape) {
         e.preventDefault();
         if (!e.repeat) setGarageModalOpen(false);
+      }
+      return;
+    }
+    if (photoModeOpen) {
+      if (escape) {
+        e.preventDefault();
+        if (!e.repeat) actions.setPhotoModeOpen?.(false);
+      } else if (!modified && (e.code === 'Space' || /^Digit[1-6]$/.test(e.code) || keys.actionFor(e.code))) {
+        e.preventDefault();
       }
       return;
     }
@@ -1124,6 +1918,35 @@ export function createHUD(actions) {
   }
 
   function sync(vm) {
+    const titleOpen = !!vm.titleOpen;
+    const hideAlerts = titleOpen || vm.crashing || vm.challengeGameOver;
+    syncBadge.hidden = hideAlerts || !vm.syncActive;
+    chorusBadge.hidden = hideAlerts || !vm.chorusActive;
+    thunderBadge.hidden = hideAlerts || !vm.thunderChargeActive;
+    if(roadworkBadge){roadworkBadge.hidden=hideAlerts||!(vm.roadworkWarning||vm.roadworkInZone);const label=vm.roadworkLane===0?'⚠ 左道养护':'右道养护 ⚠';if(roadworkBadge.textContent!==label)roadworkBadge.textContent=label;}
+    const gust = vm.crosswindPhase === 'gust';
+    windBadge.hidden = hideAlerts || (!gust && vm.crosswindPhase !== 'warn');
+    if (!windBadge.hidden) {
+      const wind = gust ? '强横风' : '横风预警';
+      const direction = vm.crosswindDir < 0 ? `← ${wind}` : `${wind} →`;
+      if (windBadge.textContent !== direction) windBadge.textContent = direction;
+      windBadge.classList.toggle('gust', gust);
+    }
+    beatAlerts.hidden = syncBadge.hidden && chorusBadge.hidden && windBadge.hidden && thunderBadge.hidden && roadworkBadge?.hidden !== false;
+    draftMeter.hidden = hideAlerts || !(vm.draftCharge > .01 || vm.slingshotActive);
+    if (!draftMeter.hidden) {
+      const label = vm.slingshotActive ? 'SLINGSHOT!' : '尾流吸风';
+      if (draftLabel.textContent !== label) draftLabel.textContent = label;
+      draftMeter.classList.toggle('slingshot', vm.slingshotActive);
+      draftFill.style.transform = `scaleX(${vm.slingshotActive ? 1 : vm.draftCharge})`;
+    }
+    if (!syncBadge.hidden) {
+      if (syncBadge.textContent !== vm.syncText) {
+        syncBadge.textContent = vm.syncText;
+        syncBadge.classList.remove('pop');
+        requestAnimationFrame(() => syncBadge.classList.add('pop'));
+      }
+    }
     const over = !!vm.challengeGameOver;
     const settleOpen = !!vm.settlementOpen;
     if ((vm.crashing && !isCrashing) || (over && !isChallengeGameOver) || (settleOpen && !isSettlementOpen)) {
@@ -1134,10 +1957,22 @@ export function createHUD(actions) {
     isSettlementOpen = settleOpen;
 
     const weatherIdx = weatherKeys.indexOf(vm.weatherKey);
+    const weatherLocked = !!vm.weatherLocked;
+    const multiWeatherIdx = weatherKeys.indexOf(vm.multiWeatherKey || vm.weatherKey);
     for (let i = 0; i < presetButtons.length; i++) {
       presetButtons[i].setAttribute('aria-pressed', String(i === weatherIdx));
+      presetButtons[i].disabled = weatherLocked;
       pausePresets[i].setAttribute('aria-pressed', String(i === weatherIdx));
+      pausePresets[i].disabled = weatherLocked;
+      if (multiWeatherButtons[i]) multiWeatherButtons[i].setAttribute('aria-pressed', String(i === multiWeatherIdx));
     }
+    if (boltBtn) boltBtn.disabled = weatherLocked;
+    if (weatherLockBanner) weatherLockBanner.hidden = !weatherLocked;
+    if (pauseWeatherLock) pauseWeatherLock.hidden = !weatherLocked;
+    if (weatherToggleDot && weatherIdx >= 0) weatherToggleDot.style.setProperty('--swatch', SWATCHES[weatherIdx]);
+    lastWeatherName = weatherPresets[vm.weatherKey]?.label || '气象台';
+    lastWeatherLocked = weatherLocked;
+    refreshWeatherToggleLabel();
     if (weatherIndex) weatherIndex.textContent = `0${weatherIdx + 1} / 06`;
     if (weatherDetail) weatherDetail.textContent = vm.weatherDescription;
     if (progressBar) progressBar.style.transform = `scaleX(${vm.transitionProgress})`;
@@ -1148,10 +1983,16 @@ export function createHUD(actions) {
     }
 
     const isChallenge = vm.gameMode === 'challenge';
+    const isExpress = vm.gameMode === 'express';
+    const modeShort = isChallenge ? '挑战' : isExpress ? '急送' : '休闲';
     const soundOn = !vm.audioMuted;
     for (const btn of modeOptions) btn.setAttribute('aria-pressed', String(btn.dataset.mode === vm.gameMode));
     for (const btn of cameraOptions) btn.setAttribute('aria-pressed', String(Number(btn.dataset.camera) === vm.cameraPreset));
-    const drive = `${isChallenge ? '挑战' : '休闲'} · ${vm.cameraLabel} · ${weatherPresets[vm.weatherKey].label}`;
+    const drive = `${modeShort} · ${vm.cameraLabel} · ${weatherPresets[vm.weatherKey].label}${vm.autoWeather ? ' · 自动' : ''}`;
+    const physics = vm.weatherPhysicsPolicy === 'auto' ? '随模式' : vm.weatherPhysicsPolicy === 'on' ? '始终开启' : '纯视觉';
+    if (weatherPhysicsLabel.textContent !== physics) weatherPhysicsLabel.textContent = physics;
+    pauseAutoWeather.setAttribute('aria-pressed', String(vm.autoWeather));
+    pauseWeatherPhysics.setAttribute('aria-pressed', String(vm.weatherPhysicsActive));
     const quality = vm.qualityTier === 'high' ? '高' : '标准';
     const system = `${soundOn ? '音效开启' : '静音'} · 电台${vm.radioEnabled ? '开启' : '关闭'} · ${quality}画质 · 按键`;
     if (qualityLabel.textContent !== quality) qualityLabel.textContent = quality;
@@ -1162,10 +2003,16 @@ export function createHUD(actions) {
     pauseRadio.setAttribute('aria-pressed', String(vm.radioEnabled));
     if (muteBtn) muteBtn.setAttribute('aria-pressed', String(soundOn));
     if (radioBtn) radioBtn.setAttribute('aria-pressed', String(vm.radioEnabled));
-    if (modeBtn) modeBtn.setAttribute('aria-pressed', String(isChallenge));
+    if (modeBtn) {
+      modeBtn.setAttribute('aria-pressed', String(vm.gameMode !== 'casual'));
+      if (modeBtn.dataset.activeMode !== vm.gameMode) modeBtn.dataset.activeMode = vm.gameMode;
+    }
 
-    if (mobileModeBtn) mobileModeBtn.setAttribute('aria-pressed', String(isChallenge));
-    if (mobileModeLabel) mobileModeLabel.textContent = isChallenge ? '挑战' : '休闲';
+    if (mobileModeBtn) {
+      mobileModeBtn.setAttribute('aria-pressed', String(vm.gameMode !== 'casual'));
+      if (mobileModeBtn.dataset.activeMode !== vm.gameMode) mobileModeBtn.dataset.activeMode = vm.gameMode;
+    }
+    if (mobileModeLabel && mobileModeLabel.textContent !== modeShort) mobileModeLabel.textContent = modeShort;
     if (mobileMuteBtn) mobileMuteBtn.setAttribute('aria-pressed', String(soundOn));
     if (mobileMuteLabel) mobileMuteLabel.textContent = soundOn ? '音效' : '静音';
     if (drawerToggleBtn) {
@@ -1174,8 +2021,123 @@ export function createHUD(actions) {
 
     if (titleOpen) {
       settlementOverlay.hidden = eventBar.hidden = rewardToast.hidden = overloadBanner.hidden = true;
+      if (expressHud) expressHud.hidden = true;
+      if (ghostDeltaEl) ghostDeltaEl.hidden = true;
+      if (multiCountdownEl) multiCountdownEl.hidden = true;
+      if (multiBoardEl) multiBoardEl.hidden = true;
+      if (multiSpectateBar) multiSpectateBar.hidden = true;
+      if (multiSettlement) multiSettlement.hidden = true;
       touchOverload.disabled = true;
       return;
+    }
+
+    const multiActive = !!vm.multiActive;
+    const multiPhase = vm.multiPhase || 'idle';
+    if (multiCountdownEl) {
+      const showCount = multiActive && (multiPhase === 'countdown' || vm.multiGoActive);
+      multiCountdownEl.hidden = !showCount;
+      if (showCount) {
+        const text = multiPhase === 'countdown' ? String(Math.max(1, vm.multiCountdownBeep || 1)) : 'GO!';
+        if (multiCountdownEl.textContent !== text) multiCountdownEl.textContent = text;
+        multiCountdownEl.classList.toggle('go', multiPhase !== 'countdown');
+      }
+    }
+    if (multiBoardEl) {
+      const showBoard = multiActive && multiPhase !== 'settled';
+      multiBoardEl.hidden = !showBoard;
+      if (showBoard && Array.isArray(vm.multiStandings)) {
+        const aliveStr = `${vm.multiAliveCount}/${vm.multiStandings.length} 存活`;
+        if (multiAliveTagEl && multiAliveTagEl.textContent !== aliveStr) multiAliveTagEl.textContent = aliveStr;
+        let liveKey = '';
+        for (let i = 0; i < vm.multiStandings.length; i++) {
+          const r = vm.multiStandings[i];
+          liveKey += `${r.slot}:${r.rank}:${r.tips}:${r.deliveries}:${r.finished ? 1 : 0}|`;
+        }
+        if (liveKey !== lastMultiLiveKey && multiLiveListEl) {
+          lastMultiLiveKey = liveKey;
+          const items = vm.multiStandings.map(r => {
+            const li = document.createElement('li');
+            if (r.isLocal) li.classList.add('me');
+            if (r.rank === 1) li.classList.add('top1');
+            if (r.finished) li.classList.add('done');
+            const rk = document.createElement('b');
+            rk.textContent = `#${r.rank}`;
+            const nm = document.createElement('span');
+            nm.textContent = r.name;
+            const tp = document.createElement('strong');
+            if (r.deliveries > 0) {
+              const em = document.createElement('em');
+              em.textContent = `${r.deliveries}单`;
+              tp.append(em);
+            }
+            tp.append(`¥${r.tips.toLocaleString('en-US')}`);
+            li.append(rk, nm, tp);
+            return li;
+          });
+          multiLiveListEl.replaceChildren(...items);
+        }
+      }
+    }
+    if (multiSpectateBar) {
+      const spectating = multiActive && multiPhase === 'spectating';
+      multiSpectateBar.hidden = !spectating;
+      if (spectating) {
+        const target = vm.multiSpectateName ? `正在观战 ${vm.multiSpectateName}` : '等待其他车手完赛';
+        const label = `已完赛 · ${target}`;
+        if (multiSpectateLabel && multiSpectateLabel.textContent !== label) multiSpectateLabel.textContent = label;
+        if (multiFastSettleBtn) multiFastSettleBtn.hidden = !!vm.multiOnline;
+      }
+    }
+    if (multiSettlement) {
+      const showMultiSettle = multiActive && multiPhase === 'settled';
+      multiSettlement.hidden = !showMultiSettle;
+      if (showMultiSettle && Array.isArray(vm.multiStandings)) {
+        let sKey = '';
+        for (let i = 0; i < vm.multiStandings.length; i++) {
+          const r = vm.multiStandings[i];
+          sKey += `${r.slot}:${r.rank}:${r.tips}:${r.deliveries}:${Math.round(r.runDistanceS)}:${r.finishReason}|`;
+        }
+        if (sKey !== lastMultiSettleKey) {
+          lastMultiSettleKey = sKey;
+          const me = vm.multiStandings.find(r => r.isLocal) || vm.multiStandings[0];
+          if (me) {
+            if (multiMyRankBadge) {
+              multiMyRankBadge.textContent = `${me.rank === 1 ? '🏆 ' : ''}第 ${me.rank} 名 / ${vm.multiStandings.length}`;
+              multiMyRankBadge.classList.toggle('champ', me.rank === 1);
+            }
+            if (multiMyTipsEl) multiMyTipsEl.textContent = `¥${me.tips.toLocaleString('en-US')}`;
+            if (multiMyDeliveriesEl) multiMyDeliveriesEl.textContent = `${me.deliveries} 单`;
+            if (multiMyDistanceEl) multiMyDistanceEl.textContent = `${(me.runDistanceS / 1000).toFixed(2)} KM`;
+          }
+          if (multiRankBody) {
+            const trs = vm.multiStandings.map(r => {
+              const tr = document.createElement('tr');
+              if (r.isLocal) tr.classList.add('me');
+              if (r.rank === 1) tr.classList.add('top1');
+              const reason = r.finishReason === 'damaged'
+                ? '餐箱损毁'
+                : (r.finishReason === 'disconnect' || r.finishReason === 'disconnected')
+                  ? '已断线'
+                  : '时间耗尽';
+              const cols = [
+                `#${r.rank}`,
+                r.name + (r.isLocal ? ' (我)' : ''),
+                `¥${r.tips.toLocaleString('en-US')}`,
+                `${r.deliveries} 单`,
+                `${(r.runDistanceS / 1000).toFixed(2)} KM`,
+                reason
+              ];
+              for (const text of cols) {
+                const td = document.createElement('td');
+                td.textContent = text;
+                tr.append(td);
+              }
+              return tr;
+            });
+            multiRankBody.replaceChildren(...trs);
+          }
+        }
+      }
     }
 
     const roundedSpeed = Math.round(vm.speed);
@@ -1216,6 +2178,38 @@ export function createHUD(actions) {
       scoreEl.textContent = String(vm.score);
       bestEl.textContent = String(vm.bestScore);
     }
+    if (expressHud) {
+      expressHud.hidden = !isExpress;
+      if (isExpress) {
+        const tLeft = Math.max(0, Number(vm.expressTimeLeft) || 0);
+        const tStr = `${tLeft.toFixed(1)}s`;
+        if (expressTimeEl.textContent !== tStr) expressTimeEl.textContent = tStr;
+        expressTimeEl.classList.toggle('urgent', tLeft < 10);
+        const integ = Math.round(vm.expressIntegrity ?? 100);
+        const iStr = `餐箱 ${integ}%`;
+        if (expressIntegrityEl.textContent !== iStr) expressIntegrityEl.textContent = iStr;
+        expressIntegrityEl.classList.toggle('low', integ <= 50);
+        const orderStr = vm.expressOrderName || '';
+        if (expressOrderEl.textContent !== orderStr) expressOrderEl.textContent = orderStr;
+        const gateStr = `${(Math.max(0, Number(vm.expressDistanceToGate) || 0) / 1000).toFixed(2)} KM`;
+        if (expressGateEl.textContent !== gateStr) expressGateEl.textContent = gateStr;
+        const statsStr = `${vm.expressDeliveries || 0}单 · ¥${(vm.expressTips || 0).toLocaleString('en-US')}`;
+        if (expressStatsEl.textContent !== statsStr) expressStatsEl.textContent = statsStr;
+      }
+    }
+    if (ghostDeltaEl) {
+      const showShadow = !!(vm.shadowActive && !isCrashing && !over);
+      ghostDeltaEl.hidden = !showShadow;
+      if (showShadow) {
+        const dm = Math.round(Number(vm.shadowDeltaMeters) || 0);
+        const gStr = vm.shadowFinished
+          ? (dm >= 0 ? `影战 · 已超越 +${dm}m` : `影战 · 落后 ${dm}m`)
+          : (dm >= 0 ? `影战 · 领先 +${dm}m` : `影战 · 落后 ${dm}m`);
+        if (ghostDeltaEl.textContent !== gStr) ghostDeltaEl.textContent = gStr;
+        ghostDeltaEl.classList.toggle('ahead', dm >= 0);
+        ghostDeltaEl.classList.toggle('behind', dm < 0);
+      }
+    }
     if (speedInput) {
       speedInput.disabled = isCrashing || isChallengeGameOver;
       speedInput.max = String(maxSpeed);
@@ -1249,36 +2243,112 @@ export function createHUD(actions) {
       if (showEvent) {
         eventBar.textContent = isCrashing
           ? (isChallengeGameOver
-            ? crashHint
-            : `碰撞 · ${vm.crashRemaining.toFixed(1)} s 后恢复`)
+            ? (isExpress ? '餐箱损毁 · 派单结束' : crashHint)
+            : isExpress
+              ? `餐箱受损 · 完好度 ${Math.round(vm.expressIntegrity ?? 0)}% · ${vm.crashRemaining.toFixed(1)} s 后恢复`
+              : `碰撞 · ${vm.crashRemaining.toFixed(1)} s 后恢复`)
           : vm.eventText;
       }
     }
 
     if (settlementOverlay) {
-      settlementOverlay.hidden = !settleOpen;
-      if (settleOpen) {
-        $('settleReward').hidden = !vm.earnedThisRun;
-        $('settleRestartHint').hidden = vm.earnedThisRun;
-        const total = Math.max(0, Math.round(vm.finalScore || 0));
-        const best = Math.max(0, Math.round(vm.bestScore || 0));
-        const cruise = Math.max(0, Math.round(vm.cruiseScore || 0));
-        const dodge = Math.max(0, Math.round(vm.dodgeScore || 0));
-        const nearMiss = Math.max(0, Math.round(vm.nearMissScore || 0));
-        const sum = Math.max(1, cruise + dodge + nearMiss);
-        if (settleNewBest) settleNewBest.hidden = !vm.isNewBest;
-        if (settleScoreEl) settleScoreEl.textContent = total.toLocaleString('en-US');
-        if (settleBestEl) settleBestEl.textContent = best.toLocaleString('en-US');
-        if (settleCruiseEl) settleCruiseEl.textContent = cruise.toLocaleString('en-US');
-        if (settleDodgeEl) settleDodgeEl.textContent = dodge.toLocaleString('en-US');
-        if (settleNearMissEl) settleNearMissEl.textContent = nearMiss.toLocaleString('en-US');
-        if (settleCruiseBar) settleCruiseBar.style.transform = `scaleX(${total > 0 ? cruise / sum : 0})`;
-        if (settleDodgeBar) settleDodgeBar.style.transform = `scaleX(${total > 0 ? dodge / sum : 0})`;
-        if (settleNearMissBar) settleNearMissBar.style.transform = `scaleX(${total > 0 ? nearMiss / sum : 0})`;
-        if (settleDistanceEl) settleDistanceEl.textContent = (vm.distanceS / 1000).toFixed(2);
-        if (settlePeakSpeedEl) settlePeakSpeedEl.textContent = String(Math.round(vm.peakSpeed || 0));
-        if (settleExtremeEl) settleExtremeEl.textContent = String(vm.extremeDodgeCount || 0);
-        if (settleBestComboEl) settleBestComboEl.textContent = `×${vm.bestCombo || 0}`;
+      const showSingleSettle = settleOpen && !multiActive;
+      settlementOverlay.hidden = !showSingleSettle;
+      if (showSingleSettle) {
+        const sv = vm.shadowVerdict;
+        if (settleShadowVerdict) {
+          settleShadowVerdict.hidden = !sv;
+          if (sv) {
+            const unit = sv.mode === 'express' ? '¥' : '';
+            const diffNum = Math.abs(Math.round(sv.diff || 0)).toLocaleString('en-US');
+            const targetNum = Math.round(sv.targetScore || 0).toLocaleString('en-US');
+            settleShadowVerdict.textContent = sv.won
+              ? `⚡ 影战胜利！超越影子 ${unit}${targetNum} (+${unit}${diffNum})`
+              : `影战惜败 · 目标 ${unit}${targetNum} (差 ${unit}${diffNum})`;
+            settleShadowVerdict.classList.toggle('won', !!sv.won);
+            settleShadowVerdict.classList.toggle('lost', !sv.won);
+          }
+        }
+        if (settleRetryShadowBtn) settleRetryShadowBtn.hidden = !sv;
+        if (settleActionsEl) settleActionsEl.classList.toggle('has-shadow', !!sv);
+        if (isExpress) {
+          const reasonLabel = vm.expressFinishReason === 'damaged' ? '餐箱损毁' : '时间耗尽';
+          if (settleEyebrow) settleEyebrow.textContent = `PELICAN EXPRESS · ${reasonLabel}`;
+          if (settleTitle) settleTitle.textContent = '鹈鹕急送 · 派单结算';
+          if (settleTotalLabel) settleTotalLabel.textContent = '累计小费';
+          if (settleBar1Label) settleBar1Label.textContent = '送达单数';
+          if (settleBar2Label) settleBar2Label.textContent = '五星好评率';
+          if (settleBar3Label) settleBar3Label.textContent = '餐箱完好度';
+          if (settleStat1Label) settleStat1Label.textContent = '送达单数';
+          if (settleStat2Label) settleStat2Label.textContent = '五星率';
+          if (settleStat3Label) settleStat3Label.textContent = '里程';
+          if (settleStat4Label) settleStat4Label.textContent = '最高时速';
+          if (settleStat1Unit) settleStat1Unit.textContent = '单';
+          if (settleStat2Unit) settleStat2Unit.textContent = '%';
+          if (settleStat3Unit) settleStat3Unit.textContent = 'KM';
+          if (settleStat4Unit) settleStat4Unit.textContent = 'KM/H';
+          $('settleReward').hidden = true;
+          $('settleRestartHint').hidden = true;
+          if (settleExpressHint) {
+            settleExpressHint.hidden = false;
+            settleExpressHint.textContent = `${reasonLabel} · 按重开键再次接单`;
+          }
+          const tips = Math.max(0, Math.round(vm.expressTips || 0));
+          const bestTips = Math.max(0, Math.round(vm.expressBestTips || 0));
+          const deliv = Math.max(0, Math.round(vm.expressDeliveries || 0));
+          const rate = Math.max(0, Math.min(100, Math.round(vm.expressFiveStarRate || 0)));
+          const integ = Math.max(0, Math.min(100, Math.round(vm.expressIntegrity || 0)));
+          if (settleNewBest) settleNewBest.hidden = !vm.expressIsNewBest;
+          if (settleScoreEl) settleScoreEl.textContent = `¥${tips.toLocaleString('en-US')}`;
+          if (settleBestEl) settleBestEl.textContent = `¥${bestTips.toLocaleString('en-US')}`;
+          if (settleCruiseEl) settleCruiseEl.textContent = `${deliv} 单`;
+          if (settleDodgeEl) settleDodgeEl.textContent = `${rate}%`;
+          if (settleNearMissEl) settleNearMissEl.textContent = `${integ}%`;
+          if (settleCruiseBar) settleCruiseBar.style.transform = `scaleX(${Math.min(1, deliv / 8)})`;
+          if (settleDodgeBar) settleDodgeBar.style.transform = `scaleX(${rate / 100})`;
+          if (settleNearMissBar) settleNearMissBar.style.transform = `scaleX(${integ / 100})`;
+          if (settleDistanceEl) settleDistanceEl.textContent = String(deliv);
+          if (settlePeakSpeedEl) settlePeakSpeedEl.textContent = String(rate);
+          if (settleExtremeEl) settleExtremeEl.textContent = (vm.distanceS / 1000).toFixed(2);
+          if (settleBestComboEl) settleBestComboEl.textContent = String(Math.round(vm.peakSpeed || 0));
+        } else {
+          if (settleEyebrow) settleEyebrow.textContent = 'CHALLENGE SETTLEMENT';
+          if (settleTitle) settleTitle.textContent = '挑战结算';
+          if (settleTotalLabel) settleTotalLabel.textContent = '本局得分';
+          if (settleBar1Label) settleBar1Label.textContent = '高速巡航';
+          if (settleBar2Label) settleBar2Label.textContent = '极限避让';
+          if (settleBar3Label) settleBar3Label.textContent = '擦肩超车';
+          if (settleStat1Label) settleStat1Label.textContent = '里程';
+          if (settleStat2Label) settleStat2Label.textContent = '最高时速';
+          if (settleStat3Label) settleStat3Label.textContent = '极限避让';
+          if (settleStat4Label) settleStat4Label.textContent = '最高连击';
+          if (settleStat1Unit) settleStat1Unit.textContent = 'KM';
+          if (settleStat2Unit) settleStat2Unit.textContent = 'KM/H';
+          if (settleStat3Unit) settleStat3Unit.textContent = '次';
+          if (settleStat4Unit) settleStat4Unit.textContent = '';
+          $('settleReward').hidden = !vm.earnedThisRun;
+          $('settleRestartHint').hidden = vm.earnedThisRun;
+          if (settleExpressHint) settleExpressHint.hidden = true;
+          const total = Math.max(0, Math.round(vm.finalScore || 0));
+          const best = Math.max(0, Math.round(vm.bestScore || 0));
+          const cruise = Math.max(0, Math.round(vm.cruiseScore || 0));
+          const dodge = Math.max(0, Math.round(vm.dodgeScore || 0));
+          const nearMiss = Math.max(0, Math.round(vm.nearMissScore || 0));
+          const sum = Math.max(1, cruise + dodge + nearMiss);
+          if (settleNewBest) settleNewBest.hidden = !vm.isNewBest;
+          if (settleScoreEl) settleScoreEl.textContent = total.toLocaleString('en-US');
+          if (settleBestEl) settleBestEl.textContent = best.toLocaleString('en-US');
+          if (settleCruiseEl) settleCruiseEl.textContent = cruise.toLocaleString('en-US');
+          if (settleDodgeEl) settleDodgeEl.textContent = dodge.toLocaleString('en-US');
+          if (settleNearMissEl) settleNearMissEl.textContent = nearMiss.toLocaleString('en-US');
+          if (settleCruiseBar) settleCruiseBar.style.transform = `scaleX(${total > 0 ? cruise / sum : 0})`;
+          if (settleDodgeBar) settleDodgeBar.style.transform = `scaleX(${total > 0 ? dodge / sum : 0})`;
+          if (settleNearMissBar) settleNearMissBar.style.transform = `scaleX(${total > 0 ? nearMiss / sum : 0})`;
+          if (settleDistanceEl) settleDistanceEl.textContent = (vm.distanceS / 1000).toFixed(2);
+          if (settlePeakSpeedEl) settlePeakSpeedEl.textContent = String(Math.round(vm.peakSpeed || 0));
+          if (settleExtremeEl) settleExtremeEl.textContent = String(vm.extremeDodgeCount || 0);
+          if (settleBestComboEl) settleBestComboEl.textContent = `×${vm.bestCombo || 0}`;
+        }
       }
     }
 
@@ -1314,6 +2384,7 @@ export function createHUD(actions) {
   function dispose() {
     radioUI.unsubscribe();
     container.dispose();
+    setPhotoModeOpen(false);
     setGuideOpen(false);
     setPauseMenuOpen(false);
     if (settlementOverlay) settlementOverlay.hidden = true;
@@ -1333,8 +2404,18 @@ export function createHUD(actions) {
     resetKeybinds,
     syncGarage,
     setGarageModalOpen,
+    setPhotoModeOpen,
+    syncPhotoUI,
+    isPhotoModeOpen: () => photoModeOpen,
     setKeybindModalOpen,
     isKeybindModalOpen: () => keybindModal.open,
+    setMultiModalOpen,
+    isMultiModalOpen: () => !!multiModal?.open,
+    setMultiStatus,
+    setVerifiedMultiName,
+    setPlateFeedback,
+    syncMultiLobby,
+    prefillMultiInvite,
     setTitleOpen,
     setGuideOpen,
     isGuideOpen: () => guideModal.open,
@@ -1349,6 +2430,7 @@ export function createHUD(actions) {
     toggleFullscreen: toggleDisplay,
     enterDrivingMode,
     refreshRuns,
+    closeRunsModal,
     setSaveStatus(text) { $('saveStatus').textContent = text; },
     dispose
   };

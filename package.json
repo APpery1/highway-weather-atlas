@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "build:toy": "npm run build && python scripts/package-toy.py",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "server": "node server/roomServer.mjs"
   },
   "dependencies": { "three": "^0.174.0" },
   "devDependencies": { "vite": "^6.2.0" }

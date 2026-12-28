@@ -60,7 +60,7 @@
   --gutter: clamp(20px, 4vw, 44px);
   --edge-x: max(14px, var(--safe-left), var(--safe-right));
   --edge-y: max(14px, var(--safe-top), var(--safe-bottom));
-  --row: clamp(78px, 11vh, 100px);
+  --row: clamp(64px, 9.4vh, 88px);
   width: 810px; max-width: calc(100% - 2 * var(--edge-x));
   max-height: calc(100% - 2 * var(--edge-y)); overflow: auto; overscroll-behavior: contain;
   padding: 28px var(--gutter) 20px; margin: auto; isolation: isolate;
@@ -87,7 +87,7 @@
 }
 .road-book #pauseBack { min-height: 48px; gap: 12px; padding-inline: 18px; font-size: 18px; background: var(--yellow) }
 .title-active .road-book #resume::before, #pauseBack::before { border-left: none; border-right: 12px solid }
-.road-book .book-entry, .road-book #openGarage, #systemSettings button, .road-book :is(#pauseRestart,#openRuns) {
+.road-book .book-entry, .road-book #openGarage, #systemSettings button, .road-book :is(#pauseRestart,#openRuns,#openPhotoMode) {
   display: flex; align-items: center; justify-content: start; gap: 18px;
   width: 100%; min-height: var(--row); padding: 6px 14px;
   background: transparent; box-shadow: none; border: 0; border-radius: 0;
@@ -100,12 +100,12 @@
 }
 .book-entry span { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px }
 .book-entry small, .road-book #garageSummary { color: #564e47; font-size: 15px; font-weight: 700; white-space: normal }
-.book-entry::after, .road-book :is(#openKeybinds,#openRadioPlayer)::after {
+.book-entry::after, .road-book :is(#openKeybinds,#openRadioPlayer,#openPauseGuide)::after {
   content: ''; width: 9px; height: 9px; border: solid; border-width: 3px 3px 0 0; rotate: 45deg; flex: none;
 }
 .book-links { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 2px solid; padding-top: 12px }
-.road-book :is(#pauseRestart,#openRuns), .book-links a {
-  display: inline-flex; align-items: center; width: auto; min-height: 44px; padding: 4px 12px;
+.road-book :is(#pauseRestart,#openRuns,#openPhotoMode), .book-links a {
+  display: inline-flex; align-items: center; width: auto; min-height: 44px; padding: 4px 12px; white-space: nowrap;
   font-size: 15px; color: #50483e; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: .3em;
 }
 .book-links a { margin-left: auto }
@@ -114,23 +114,36 @@
 .drive-line { display: grid; gap: 12px; padding: 17px 0 }
 .drive-line + .drive-line { border-top: 1px dashed #74695a77 }
 .drive-line h3 { font-size: 17px; border-left: 6px solid var(--jade); padding-left: 9px; line-height: 1.15 }
+.drive-weather-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap }
+.pause-weather-lock {
+  padding: 2px 7px; border: 2px solid var(--ink); border-radius: 4px; background: var(--cream);
+  color: #7c3f06; font-size: 11.5px; font-weight: 900;
+}
+#pauseWeather button:disabled { opacity: .52; cursor: not-allowed; box-shadow: none }
+#pauseWeather button:disabled[aria-pressed=true] { opacity: .94; cursor: default }
 .drive-choices { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px }
+.mode-choices { grid-template-columns: repeat(3,minmax(0,1fr)) }
 .camera-choices { grid-template-columns: repeat(4,minmax(0,1fr)) }
 #pauseWeather { grid-template-columns: repeat(6,minmax(0,1fr)) }
 .drive-choices button {
-  min-height: 50px; padding: 6px 2px; border: 2px solid #998f80; box-shadow: none;
+  min-height: 50px; padding: 6px 4px; border: 2px solid #998f80; box-shadow: none;
   background: #fffcf6; font-size: 16px; gap: 6px;
 }
-.mode-choices button { flex-direction: column; min-height: 74px; font-size: 19px }
-.mode-choices small { font-size: 13px; font-weight: 700 }
+.mode-choices button { flex-direction: column; min-height: 74px; font-size: 18px; gap: 4px }
+.mode-choices small { font-size: 12px; font-weight: 700; line-height: 1.25 }
 #pauseWeather i { width: 14px; height: 14px; border-radius: 50%; background: var(--swatch); border: 2px solid; flex: none }
 .drive-choices button[aria-pressed=true] { background: var(--jade); border-color: var(--ink); box-shadow: 3px 3px var(--ink) }
-#systemSettings button { min-height: calc(var(--row) * .86) }
-.road-book :is(#openKeybinds,#openRadioPlayer)::after { margin-left: auto }
+.drive-toggles button { flex-direction: column; min-height: 48px; font-size: 14px; gap: 2px; padding: 4px 4px }
+.drive-toggles small { font-size: 11px; font-weight: 700; color: #564e47; line-height: 1.2 }
+.drive-toggles button[aria-pressed=true] { background: var(--energy), #80f6e8 }
+.drive-toggles button[aria-pressed=true] small { color: #123753 }
+#systemSettings button { min-height: calc(var(--row) * .80) }
+.road-book :is(#openKeybinds,#openRadioPlayer,#openPauseGuide)::after { margin-left: auto }
+.road-book #openPauseGuide small { margin-left: 8px; font-size: 12px; padding: 2px 6px; background: var(--yellow); border: 2px solid var(--ink); border-radius: 4px }
 @media (min-width: 560px) {
   #systemSettings:not([hidden]) { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 20px }
   #systemSettings button:nth-child(2) { border-top: none }
-  #pauseFullscreen[hidden] + #pauseQuality { grid-column: 1 / -1 }
+  #pauseFullscreen[hidden] + #pauseQuality, #openPauseGuide { grid-column: 1 / -1 }
   .road-book #openKeybinds small { display: none }
 }
 #qualityLabel {
@@ -149,10 +162,10 @@
 .road-book #openKeybinds small { margin-left: auto; font-size: 13px; padding: 4px 7px }
 .road-book #openKeybinds svg { width: 32px; fill: none }
 @media (hover: hover) {
-  .road-book :is(.book-entry, #openGarage, #systemSettings button, #pauseRestart, a, .drive-choices button[aria-pressed=false]):hover { background-color: #ffedac }
+  .road-book :is(.book-entry, #openGarage, #systemSettings button, #pauseRestart, #openPhotoMode, a, .drive-choices button[aria-pressed=false]):hover { background-color: #ffedac }
   #acceptSafety:enabled:hover, .road-book #resume:hover { background: var(--yellow) }
 }
-.road-book :is(.book-entry, #openGarage, #systemSettings button, #pauseRestart, a):active { background-color: #b6f5d9 }
+.road-book :is(.book-entry, #openGarage, #systemSettings button, #pauseRestart, #openPhotoMode, a):active { background-color: #b6f5d9 }
 :is(#safetyScreen,#pauseModal) :focus-visible { outline: 3px solid #5546b4; outline-offset: 4px }
 
 /* Narrow books stack the summaries, with full-width confirmation below the masthead. */
@@ -169,12 +182,15 @@
   .book-entry small, .road-book #garageSummary { font-size: 14px }
   .book-links { padding-top: 6px }
   .drive-line { padding-block: 14px }
-  .drive-choices { gap: 9px }
+  .drive-choices { gap: 7px }
   .camera-choices { grid-template-columns: repeat(2,minmax(0,1fr)) }
   #pauseWeather { grid-template-columns: repeat(3,minmax(0,1fr)) }
-  .drive-choices button { min-height: 46px; font-size: 15px }
-  .mode-choices button { min-height: 74px; font-size: 17px }
-  .mode-choices small { font-size: 12px; text-wrap: balance }
+  .drive-choices button { min-height: 46px; font-size: 14px }
+  .mode-choices button { min-height: 70px; font-size: 15px; padding: 5px 3px; gap: 3px }
+  .mode-choices small { font-size: 10.5px; line-height: 1.25; text-wrap: balance }
+  .drive-toggles button { min-height: 46px; flex-direction: column; gap: 2px; padding: 4px 2px; font-size: 13px }
+  .drive-toggles small { font-size: 10.5px }
+  #driveSummary { font-size: 13px }
 }
 @media (max-height: 590px) {
   .safety-print { gap: 12px }
@@ -190,24 +206,44 @@
   #safetyNote { font-size: clamp(15px, 2.1vw, 17px) }
 }
 
-/* Personal challenge history, shared by the road book and settlement. */
-#runsModal { width: 480px }
-.runs-caption { margin: 12px 0; font-size: 14px }
-#runList { margin: 0; padding: 0; font-variant-numeric: tabular-nums; list-style: none }
-#runList li {
-  display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center;
-  padding: 9px 8px; border-bottom: 1px dashed #74695a80;
+/* Personal challenge history & deterministic Shadow Challenge picker. */
+#runsModal { width: 528px }
+.runs-caption { margin: 10px 0 8px; font-size: 13px; color: #4a423a }
+.shadow-challenge-bar {
+  display: grid; gap: 5px; margin: 0 0 10px; padding: 9px 10px;
+  border: 2.5px solid var(--ink); border-radius: 6px; background: #141418; color: var(--paper);
+  box-shadow: 3px 3px var(--jade);
 }
+.shadow-top-btn {
+  width: 100%; min-height: 40px; padding: 6px 12px; font-size: 15px;
+  background: var(--jade); color: var(--ink); border: 2px solid var(--ink); --lift: 2px;
+}
+.shadow-top-btn:disabled { background: #3f434a; color: #b9c0c7; cursor: not-allowed; box-shadow: none; translate: none }
+#shadowChallengeHint { font-size: 11.5px; color: #b7f9e5; text-align: center; line-height: 1.3 }
+#runList, #shadowExtraList { margin: 0; padding: 0; font-variant-numeric: tabular-nums; list-style: none }
+#runList li, #shadowExtraList li {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center;
+  padding: 8px 8px; border-bottom: 1px dashed #74695a80;
+}
+#runList li.has-shadow, #shadowExtraList li.has-shadow { grid-template-columns: auto 1fr auto auto }
 #runList li:first-child { background: var(--yellow); border-bottom: 2px solid }
-#runList b { background: var(--ink); color: var(--paper); padding: 2px 5px; transform: skewX(-7deg) }
-#runList strong { font: 900 clamp(16px,4vw,22px)/1.1 var(--display); overflow-wrap: anywhere }
-#runList time, #saveStatus { font-size: 12px; color: #50483e }
+#runList b, #shadowExtraList b { background: var(--ink); color: var(--paper); padding: 2px 6px; transform: skewX(-7deg); font-size: 12px }
+#runList strong, #shadowExtraList strong { font: 900 clamp(16px,4vw,21px)/1.1 var(--display); overflow-wrap: anywhere }
+#runList time, #shadowExtraList time, #saveStatus { font-size: 11.5px; color: #50483e }
+.shadow-row-btn {
+  min-height: 28px; padding: 3px 9px; font-size: 12px; border: 2px solid var(--ink); border-radius: 4px;
+  background: var(--jade); color: var(--ink); white-space: nowrap; --lift: 2px;
+}
+.shadow-extra-wrap { margin-top: 10px; padding-top: 8px; border-top: 2px dashed var(--ink) }
+.shadow-extra-title { margin: 0 0 4px; font-size: 12.5px; font-weight: 900; color: #3d352e }
 #saveStatus { margin: 12px 0 0; text-align: right }
-#runsEmpty { text-align: center; padding: 20px 0; background: var(--cream) }
+#runsEmpty { text-align: center; padding: 18px 0; background: var(--cream) }
 @media (max-width: 390px) {
-  .road-book .book-links :is(#pauseRestart,#openRuns,a) { padding-inline: 3px; font-size: 13px }
-  #runList li { gap: 5px; padding-inline: 3px }
-  #runList time { font-size: 11px }
+  .road-book .book-links { gap: 4px }
+  .road-book .book-links :is(#pauseRestart,#openRuns,#openPhotoMode,a) { padding-inline: 3px; font-size: 12.5px }
+  #runList li, #shadowExtraList li { gap: 5px; padding-inline: 3px }
+  #runList time, #shadowExtraList time { font-size: 10.5px }
+  .shadow-row-btn { padding: 2px 6px; font-size: 11px }
 }
 @media (max-height: 440px) {
   #runsModal { padding: 14px 12px 8px; inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
@@ -215,20 +251,24 @@
   #runsModal .atlas-heading small { display: none }
   #closeRuns { min-height: 34px; padding-block: 4px }
   .runs-caption, #saveStatus { margin: 5px 0 0; font-size: 12px }
-  #runList { margin-top: 5px }
-  #runList li { padding-block: 3px }
-  #runList strong { font-size: 17px }
+  .shadow-challenge-bar { margin: 5px 0; padding: 6px 8px; gap: 3px }
+  .shadow-top-btn { min-height: 32px; font-size: 13px; padding: 3px 8px }
+  #shadowChallengeHint { font-size: 10.5px }
+  #runList, #shadowExtraList { margin-top: 4px }
+  #runList li, #shadowExtraList li { padding-block: 3px }
+  #runList strong, #shadowExtraList strong { font-size: 16px }
+  .shadow-row-btn { min-height: 24px; padding: 2px 7px; font-size: 11px }
   @media (max-height: 360px) {
     .runs-caption, #saveStatus, #runList { margin-top: 3px }
-    #runList li { padding-block: 2px }
-    #runList b { font-size: 14px; padding-block: 1px }
+    #runList li, #shadowExtraList li { padding-block: 2px }
+    #runList b, #shadowExtraList b { font-size: 11px; padding-block: 1px }
   }
 }
 
 /* A short landscape viewport gets a single-line masthead and three horizontal lanes. */
 @media (min-width: 560px) and (max-height: 590px) {
   #pauseModal.road-book {
-    --gutter: clamp(12px, 3vw, 30px); --row: clamp(42px, 14vh, 76px);
+    --gutter: clamp(12px, 3vw, 30px); --row: clamp(36px, 11.5vh, 62px);
     inset: var(--safe-top) 0 var(--safe-bottom);
     max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 12px);
     padding-block: clamp(7px, 2.5vh, 18px) 6px;
@@ -249,16 +289,22 @@
   .book-entry small, .road-book #garageSummary { font-size: 14px }
   .road-book .book-entry svg, .road-book #openGarage svg { width: 29px; height: 29px }
   .book-links { padding-top: 2px }
-  .road-book :is(#pauseRestart,#openRuns), .book-links a { min-height: clamp(32px, 10vh, 42px); font-size: 14px }
-  .drive-line { grid-template-columns: auto 1fr; align-items: center; gap: 10px; padding-block: clamp(6px, 2.3vh, 14px) }
+  .road-book :is(#pauseRestart,#openRuns,#openPhotoMode), .book-links a { min-height: clamp(32px, 10vh, 42px); font-size: 14px }
+  .drive-line { grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 10px; padding-block: clamp(6px, 2.3vh, 14px) }
   .drive-line h3 { font-size: 15px; padding-left: 6px; border-width: 4px }
+  .drive-weather-head { flex-direction: column; align-items: flex-start; gap: 3px }
+  .pause-weather-lock { font-size: 9.5px; padding: 1px 5px }
   .drive-choices { gap: 7px }
+  .mode-choices { grid-template-columns: repeat(3,minmax(0,1fr)) }
   .camera-choices { grid-template-columns: repeat(4,minmax(0,1fr)) }
   #pauseWeather { grid-template-columns: repeat(6,minmax(0,1fr)) }
-  .drive-choices button { min-height: clamp(40px, 12.5vh, 52px); font-size: 14px; padding-block: 4px; gap: 4px }
-  .mode-choices button { flex-direction: row; gap: 8px; font-size: 16px }
-  .mode-choices small { font-size: 12px }
+  .drive-choices button { min-height: clamp(40px, 12.5vh, 52px); font-size: 14px; padding: 3px 4px; gap: 4px }
+  .mode-choices button { flex-direction: column; gap: 1px; font-size: 15px }
+  .mode-choices small { font-size: 11px; line-height: 1.15 }
   #pauseWeather i { width: 11px; height: 11px }
+  .drive-toggles { grid-column: 2 }
+  .drive-toggles button { flex-direction: column; min-height: 40px; gap: 1px; padding: 3px 3px; font-size: 13px }
+  .drive-toggles small { font-size: 10.5px; line-height: 1.1 }
   #systemSettings button { min-height: clamp(44px, 14vh, 68px) }
   #systemSettings button[aria-pressed]:not(#pauseQuality)::after, #qualityLabel { padding-block: 4px; font-size: 14px }
   @media (max-height: 360px) {
@@ -266,7 +312,12 @@
     .book-heading { padding-bottom: 8px }
     .book-sticker, .road-book:not([data-page=home]) .book-sticker { height: 40px }
     .road-book #resume, .road-book #pauseBack { min-height: 38px; padding-block: 3px }
-    .road-book :is(#pauseRestart,#openRuns), .book-links a { min-height: 36px }
+    .road-book :is(#pauseRestart,#openRuns,#openPhotoMode), .book-links a { min-height: 36px }
+    .drive-line { padding-block: 4px; row-gap: 6px }
+    .mode-choices button { font-size: 14px; min-height: 40px }
+    .mode-choices small { font-size: 10px }
+    .drive-toggles button { font-size: 12px; min-height: 38px }
+    .drive-toggles small { font-size: 10px }
   }
 }
 @media (prefers-reduced-motion: no-preference) {
